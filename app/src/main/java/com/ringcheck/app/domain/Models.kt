@@ -28,9 +28,10 @@ enum class CallerCategory(val displayName: String, val defaultRisk: RiskLevel) {
     HIDDEN_NUMBER("未顯示號碼", RiskLevel.CAUTION),
     BANK("銀行金融", RiskLevel.SAFE),
     GOVERNMENT("政府機關", RiskLevel.SAFE),
+    SCHOOL("學校院校", RiskLevel.SAFE),
     MEDICAL("醫療院所", RiskLevel.SAFE),
     DELIVERY("物流外送", RiskLevel.SAFE),
-    BUSINESS("一般商家", RiskLevel.SAFE),
+    BUSINESS("商家客服", RiskLevel.SAFE),
     USER_TAG("自訂標記", RiskLevel.UNKNOWN),
     UNKNOWN("陌生號碼", RiskLevel.UNKNOWN);
 
@@ -44,10 +45,11 @@ enum class CallerCategory(val displayName: String, val defaultRisk: RiskLevel) {
                 v.contains("FOREIGN") || v.contains("SPOOF") || v.contains("境外") || v.contains("變造") -> SUSPICIOUS_FOREIGN
                 v.contains("HIDDEN") || v.contains("PRIVATE") || v.contains("未顯示") -> HIDDEN_NUMBER
                 v.contains("BANK") || v.contains("銀行") || v.contains("金融") || v.contains("證券") || v.contains("保險") -> BANK
+                v.contains("SCHOOL") || v.contains("UNIV") || v.contains("EDU") || v.contains("大學") || v.contains("學院") || v.contains("高中") || v.contains("國中") || v.contains("國小") || v.contains("學校") -> SCHOOL
                 v.contains("MED") || v.contains("HOSP") || v.contains("CLINIC") || v.contains("醫院") || v.contains("診所") || v.contains("藥局") || v.contains("醫療") -> MEDICAL
                 v.contains("GOV") || v.contains("政府") || v.contains("警") || v.contains("郵") || v.contains("消防") || v.contains("機關") -> GOVERNMENT
                 v.contains("DELIV") || v.contains("物流") || v.contains("外送") || v.contains("快遞") -> DELIVERY
-                v.contains("BIZ") || v.contains("BUSINESS") || v.contains("MERCHANT") || v.contains("商家") || v.contains("客服") -> BUSINESS
+                v.contains("BIZ") || v.contains("BUSINESS") || v.contains("MERCHANT") || v.contains("商家") || v.contains("餐飲") || v.contains("旅宿") || v.contains("客服") -> BUSINESS
                 v.contains("USER") || v.contains("自訂") -> USER_TAG
                 else -> UNKNOWN
             }
@@ -80,6 +82,9 @@ data class NumberAnalysis(
     val isHidden: Boolean = false,
     val isInternational: Boolean = false,
     val isSpoofedTaiwanFormat: Boolean = false,
+    val isHighRiskForeignCountry: Boolean = false,
+    val isVoip070: Boolean = false,
+    val isPremiumRate020: Boolean = false,
     val heuristicWarning: String? = null
 )
 

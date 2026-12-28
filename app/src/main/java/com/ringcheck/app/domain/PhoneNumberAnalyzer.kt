@@ -2,8 +2,9 @@ package com.ringcheck.app.domain
 
 /**
  * Analyzes and normalizes incoming phone numbers with Taiwan-specific area codes,
- * NCC mobile carrier prefix attribution, international prefixes, and spoofed "+886"
- * heuristic detection.
+ * NCC mobile carrier prefix attribution, international prefixes, spoofed "+886"
+ * detection, and proactive high-risk prefix heuristics (070 VoIP, 0203/0204 premium,
+ * high-risk international scam center codes).
  */
 object PhoneNumberAnalyzer {
 
@@ -22,20 +23,12 @@ object PhoneNumberAnalyzer {
         "08" to "台灣市話（屏東）"
     )
 
-    /**
-     * Original NCC Taiwan mobile prefix allocation map (note: subscribers may port numbers
-     * via MNP across carriers, so displayed as "原核配：<業者>").
-     * After Taiwan's 2023 telecom mergers, Taiwan Star merged into Taiwan Mobile and
-     * Asia Pacific Telecom merged into FarEasTone.
-     */
     private val taiwanMobilePrefixes = mapOf(
-        // 中華電信 Chunghwa Telecom
         "0910" to "中華電信", "0911" to "中華電信", "0912" to "中華電信", "0919" to "中華電信",
         "0921" to "中華電信", "0928" to "中華電信", "0932" to "中華電信", "0933" to "中華電信",
         "0934" to "中華電信", "0937" to "中華電信", "0963" to "中華電信", "0965" to "中華電信",
         "0972" to "中華電信", "0975" to "中華電信", "0978" to "中華電信", "0988" to "中華電信",
         "0905" to "中華電信",
-        // 台灣大哥大 Taiwan Mobile (incl. merged 台灣之星)
         "0914" to "台灣大哥大", "0918" to "台灣大哥大", "0920" to "台灣大哥大", "0922" to "台灣大哥大",
         "0923" to "台灣大哥大", "0924" to "台灣大哥大", "0929" to "台灣大哥大", "0931" to "台灣大哥大",
         "0935" to "台灣大哥大", "0939" to "台灣大哥大", "0952" to "台灣大哥大", "0953" to "台灣大哥大",
@@ -43,7 +36,6 @@ object PhoneNumberAnalyzer {
         "0970" to "台灣大哥大", "0971" to "台灣大哥大", "0979" to "台灣大哥大", "0983" to "台灣大哥大",
         "0987" to "台灣大哥大", "0908" to "台灣大哥大（原台灣之星）", "0909" to "台灣大哥大",
         "0986" to "台灣大哥大（原台灣之星）", "0989" to "台灣大哥大（原台灣之星）",
-        // 遠傳電信 FarEasTone (incl. merged 亞太電信)
         "0913" to "遠傳電信", "0915" to "遠傳電信", "0916" to "遠傳電信", "0917" to "遠傳電信",
         "0925" to "遠傳電信", "0926" to "遠傳電信", "0927" to "遠傳電信", "0930" to "遠傳電信",
         "0936" to "遠傳電信", "0938" to "遠傳電信", "0954" to "遠傳電信", "0955" to "遠傳電信",
@@ -52,6 +44,8 @@ object PhoneNumberAnalyzer {
         "0981" to "遠傳電信", "0982" to "遠傳電信（原亞太）", "0985" to "遠傳電信（原亞太）",
         "0903" to "遠傳電信", "0906" to "遠傳電信（原亞太）", "0907" to "遠傳電信"
     )
+
+    private val highRiskForeignCodes = setOf("855", "95", "856", "63", "86", "852", "853")
 
     private val countryCodes = linkedMapOf(
         "886" to "台灣（+886）",
@@ -201,8 +195,14 @@ object PhoneNumberAnalyzer {
         }
 
         if (intlDigits != null && !intlDigits.startsWith("886")) {
-            val matchedCountry = countryCodes.entries.firstOrNull { intlDigits.startsWith(it.key) }?.value
-                ?: "境外國際號碼"
+            val matchedEntry = countryCodes.entries.firstOrNull { intlDigits.startsWith(it.key) }
+            val matchedCountry = matchedEntry?.value ?: "境外國際號碼"
+            val isHighRiskCountry = matchedEntry != null && matchedEntry.key in highRiskForeignCodes
+            val warning = if (isHighRiskCountry) {
+                "此為常見境外詐騙高風險國碼來電（$matchedCountry），若無當地親友或業務往來請務必小心防詐"
+            } else {
+                "此為境外國際來電（$matchedCountry），若無海外親友或業務往來請謹慎接聽"
+            }
             return NumberAnalysis(
                 rawNumber = raw,
                 normalizedNumber = normalized,
@@ -211,11 +211,20 @@ object PhoneNumberAnalyzer {
                 regionLabel = matchedCountry,
                 numberTypeLabel = "境外國際來電",
                 isInternational = true,
-                heuristicWarning = "此為境外國際來電（$matchedCountry），若無海外親友或業務往來請謹慎接聽"
+                isHighRiskForeignCountry = isHighRiskCountry,
+                heuristicWarning = warning
             )
         }
 
         val (region, type) = detectTaiwanRegionAndType(normalized)
+        val isVoip070 = normalized.startsWith("070") && normalized.length >= 9
+        val isPremium020 = (normalized.startsWith("0203") || normalized.startsWith("0204")) && normalized.length >= 8
+        val domesticWarning = when {
+            isVoip070 -> "070 為網路電話（VoIP）號段，常見於電銷外撥、企業總機或詐騙冒充客服，請留意來電身分"
+            isPremium020 -> "0203／0204 為高額付費語音服務專線，切勿任意回撥以免產生高額電信費用"
+            else -> null
+        }
+
         return NumberAnalysis(
             rawNumber = raw,
             normalizedNumber = normalized,
@@ -223,7 +232,10 @@ object PhoneNumberAnalyzer {
             lookupKeys = lookupKeys,
             regionLabel = region,
             numberTypeLabel = type,
-            isInternational = false
+            isInternational = false,
+            isVoip070 = isVoip070,
+            isPremiumRate020 = isPremium020,
+            heuristicWarning = domesticWarning
         )
     }
 
@@ -241,6 +253,8 @@ object PhoneNumberAnalyzer {
                 "台灣免付費專線" to "企業／客服免付費電話"
             normalized.startsWith("070") ->
                 "台灣網路電話（070）" to "網路電話（VoIP）"
+            normalized.startsWith("0203") || normalized.startsWith("0204") ->
+                "台灣付費語音專線（020）" to "高額付費語音"
             normalized.startsWith("020") || normalized.startsWith("050") ->
                 "台灣付費／企業專線" to "商業服務專線"
             normalized.length in 3..5 ->

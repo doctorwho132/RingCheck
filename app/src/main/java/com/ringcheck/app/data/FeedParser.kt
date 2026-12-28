@@ -320,6 +320,7 @@ object FeedParser {
             label.contains("詐騙") || label.contains("釣魚") || label.contains("假冒") -> CallerCategory.SCAM
             label.contains("推銷") || label.contains("貸款") || label.contains("廣告") || label.contains("電銷") -> CallerCategory.TELEMARKETING
             label.contains("銀行") || label.contains("金融") || label.contains("證券") || label.contains("保險") -> CallerCategory.BANK
+            label.contains("大學") || label.contains("學院") || label.contains("高中") || label.contains("高職") || label.contains("國中") || label.contains("國小") || label.contains("學校") -> CallerCategory.SCHOOL
             label.contains("醫院") || label.contains("診所") || label.contains("藥局") -> CallerCategory.MEDICAL
             label.contains("物流") || label.contains("宅急便") || label.contains("外送") -> CallerCategory.DELIVERY
             label.contains("警") || label.contains("郵局") || label.contains("政府") || label.contains("消防") || label.contains("專線") -> CallerCategory.GOVERNMENT

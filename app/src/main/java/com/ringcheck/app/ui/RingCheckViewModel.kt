@@ -180,6 +180,10 @@ class RingCheckViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepository.setWarnSuspiciousForeign(enabled) }
     }
 
+    fun setWarnHighRiskPrefixes(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setWarnHighRiskPrefixes(enabled) }
+    }
+
     fun setFallbackNotification(enabled: Boolean) {
         viewModelScope.launch { container.settingsRepository.setFallbackNotification(enabled) }
     }

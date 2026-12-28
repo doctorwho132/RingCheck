@@ -29,7 +29,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/banks.json data/gov-public.json data/medical.json data/manifest.json
+          git add data/telemarketing-cs.json data/banks.json data/gov-public.json data/schools.json data/merchants.json data/medical.json data/manifest.json
           if git diff --cached --quiet; then
             echo "No dataset changes to commit."
           else

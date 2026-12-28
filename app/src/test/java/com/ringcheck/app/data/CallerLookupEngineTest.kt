@@ -208,4 +208,59 @@ class CallerLookupEngineTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun proactiveHighRiskPrefixesFlagVoipPremiumAndHighRiskForeign() = runTest {
+        val dao = FakePhoneEntryDao()
+        val engine = CallerLookupEngine(dao, HttpOnlineLookupClient())
+        val aggressive = AppSettings(warnSuspiciousForeign = true, warnHighRiskPrefixes = true)
+        val gentle = AppSettings(warnSuspiciousForeign = true, warnHighRiskPrefixes = false)
+
+        // +855 Cambodia -> HIGH when aggressive, CAUTION when gentle
+        assertEquals(RiskLevel.HIGH, engine.lookupLocalImmediate("+85512345678", aggressive).riskLevel)
+        assertEquals(RiskLevel.CAUTION, engine.lookupLocalImmediate("+85512345678", gentle).riskLevel)
+
+        // 070 VoIP -> CAUTION when aggressive, UNKNOWN when gentle
+        val voip = engine.lookupLocalImmediate("07012345678", aggressive)
+        assertEquals(RiskLevel.CAUTION, voip.riskLevel)
+        assertTrue(voip.label.contains("070"))
+        assertEquals(RiskLevel.UNKNOWN, engine.lookupLocalImmediate("07012345678", gentle).riskLevel)
+
+        // 0204 premium rate -> CAUTION when aggressive
+        val premium = engine.lookupLocalImmediate("0204123456", aggressive)
+        assertEquals(RiskLevel.CAUTION, premium.riskLevel)
+        assertTrue(premium.label.contains("020"))
+    }
+
+    @Test
+    fun tellowsJsonParsingAndBuiltInFeedUpgradeMerge() {
+        val client = HttpOnlineLookupClient()
+        val tellowsHigh = client.parseResponseJson(
+            """{"tellows":{"score":8,"comments":14,"searches":220,"location":"台北","callerNames":{"caller":["疑似貸款推銷"]}}}"""
+        )
+        assertEquals("疑似貸款推銷", tellowsHigh?.label)
+        assertEquals(RiskLevel.HIGH, tellowsHigh?.riskLevel)
+        assertEquals(14, tellowsHigh?.reportCount)
+
+        // Simulate upgrading from v1.1 (4 feeds + 1 custom feed) to v1.2 (7 built-in feeds)
+        val oldSaved = listOf(
+            DataFeedSource.defaultBuiltInFeeds().first { it.id == DataFeedSource.FEED_BANKS }.copy(enabled = false, lastSyncCount = 4387),
+            DataFeedSource(
+                id = "custom-1",
+                name = "我的自訂名單",
+                description = "custom",
+                url = "https://example.com/list.json",
+                enabled = true,
+                priority = 70,
+                defaultCategory = "SCAM",
+                isBuiltIn = false
+            )
+        )
+        val merged = DataFeedSource.mergeWithBuiltIns(oldSaved)
+        assertEquals(8, merged.size) // 7 built-ins + 1 custom
+        assertFalse(merged.first { it.id == DataFeedSource.FEED_BANKS }.enabled)
+        assertTrue(merged.any { it.id == DataFeedSource.FEED_SCHOOLS && it.enabled })
+        assertTrue(merged.any { it.id == DataFeedSource.FEED_MERCHANTS && !it.enabled })
+        assertTrue(merged.any { it.id == "custom-1" })
+    }
 }

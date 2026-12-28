@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 /**
- * Orchestrates fast (<5ms indexed) local database + heuristic identification,
+ * Orchestrates fast (<5ms indexed) local database + proactive heuristic identification,
  * followed by optional parallel online API lookup with automatic caching.
  */
 class CallerLookupEngine(
@@ -51,8 +51,6 @@ class CallerLookupEngine(
             val dbRisk = RiskLevel.fromString(dbMatch.riskLevel)
             val dbSource = DataSourceType.fromString(dbMatch.source)
 
-            // Even if a known bank/gov/medical number matches, if it arrived via a spoofed "+886"
-            // international prefix, escalate to HIGH risk impersonation warning!
             if (settings.warnSuspiciousForeign && analysis.isSpoofedTaiwanFormat && dbRisk == RiskLevel.SAFE) {
                 return LookupResult(
                     rawNumber = analysis.rawNumber,
@@ -91,12 +89,16 @@ class CallerLookupEngine(
         }
 
         val willCheckOnline = shouldQueryOnline(analysis.isHidden, settings)
+
+        // 1. Spoofed +886 or international call heuristics
         if (settings.warnSuspiciousForeign && (analysis.isSpoofedTaiwanFormat || analysis.isInternational)) {
-            val risk = if (analysis.isSpoofedTaiwanFormat) RiskLevel.HIGH else RiskLevel.CAUTION
-            val label = if (analysis.isSpoofedTaiwanFormat) {
-                "疑似境外變造 +886 來電"
-            } else {
-                "境外國際來電"
+            val isElevatedHigh = analysis.isSpoofedTaiwanFormat ||
+                (settings.warnHighRiskPrefixes && analysis.isHighRiskForeignCountry)
+            val risk = if (isElevatedHigh) RiskLevel.HIGH else RiskLevel.CAUTION
+            val label = when {
+                analysis.isSpoofedTaiwanFormat -> "疑似境外變造 +886 來電"
+                settings.warnHighRiskPrefixes && analysis.isHighRiskForeignCountry -> "高風險境外國際來電"
+                else -> "境外國際來電"
             }
             return LookupResult(
                 rawNumber = analysis.rawNumber,
@@ -105,6 +107,27 @@ class CallerLookupEngine(
                 label = label,
                 category = CallerCategory.SUSPICIOUS_FOREIGN,
                 riskLevel = risk,
+                source = DataSourceType.HEURISTIC,
+                regionInfo = analysis.regionLabel,
+                detailNote = analysis.heuristicWarning.orEmpty(),
+                isOnlineChecking = willCheckOnline
+            )
+        }
+
+        // 2. Proactive domestic high-risk prefix alerts (070 VoIP / 0203 & 0204 premium rate)
+        if (settings.warnHighRiskPrefixes && (analysis.isVoip070 || analysis.isPremiumRate020)) {
+            val label = if (analysis.isVoip070) {
+                "070 網路電話（VoIP）提醒"
+            } else {
+                "高額付費語音專線（020）提醒"
+            }
+            return LookupResult(
+                rawNumber = analysis.rawNumber,
+                normalizedNumber = analysis.normalizedNumber,
+                displayNumber = analysis.displayNumber,
+                label = label,
+                category = CallerCategory.TELEMARKETING,
+                riskLevel = RiskLevel.CAUTION,
                 source = DataSourceType.HEURISTIC,
                 regionInfo = analysis.regionLabel,
                 detailNote = analysis.heuristicWarning.orEmpty(),
@@ -121,7 +144,7 @@ class CallerLookupEngine(
             riskLevel = RiskLevel.UNKNOWN,
             source = DataSourceType.HEURISTIC,
             regionInfo = "${analysis.regionLabel}・${analysis.numberTypeLabel}",
-            detailNote = "資料庫尚無此號碼回報紀錄",
+            detailNote = "資料庫尚無此號碼回報紀錄，可於紀錄或查號頁一鍵網頁反查",
             isOnlineChecking = willCheckOnline
         )
     }

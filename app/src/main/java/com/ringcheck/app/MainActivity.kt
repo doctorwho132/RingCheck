@@ -290,6 +290,7 @@ private fun RingCheckApp(viewModel: RingCheckViewModel) {
                     onToggleSkipContacts = viewModel::setSkipContacts,
                     onToggleWarnHidden = viewModel::setWarnHiddenNumber,
                     onToggleWarnForeign = viewModel::setWarnSuspiciousForeign,
+                    onToggleWarnHighRiskPrefixes = viewModel::setWarnHighRiskPrefixes,
                     onToggleFallbackNotification = viewModel::setFallbackNotification,
                     onToggleFeed = viewModel::toggleFeed,
                     onSyncFeed = viewModel::syncSingleFeed,

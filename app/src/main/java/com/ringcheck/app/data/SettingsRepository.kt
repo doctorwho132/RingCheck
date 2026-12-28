@@ -22,6 +22,7 @@ data class AppSettings(
     val skipContacts: Boolean = true,
     val warnHiddenNumber: Boolean = true,
     val warnSuspiciousForeign: Boolean = true,
+    val warnHighRiskPrefixes: Boolean = true,
     val fallbackNotification: Boolean = true,
     val feeds: List<DataFeedSource> = DataFeedSource.defaultBuiltInFeeds(),
     val autoSyncEnabled: Boolean = true,
@@ -43,6 +44,7 @@ class SettingsRepository(private val context: Context) {
         val SKIP_CONTACTS = booleanPreferencesKey("skip_contacts")
         val WARN_HIDDEN_NUMBER = booleanPreferencesKey("warn_hidden_number")
         val WARN_SUSPICIOUS_FOREIGN = booleanPreferencesKey("warn_suspicious_foreign")
+        val WARN_HIGH_RISK_PREFIXES = booleanPreferencesKey("warn_high_risk_prefixes")
         val FALLBACK_NOTIFICATION = booleanPreferencesKey("fallback_notification")
         val LEGACY_SYNC_FEED_URL = stringPreferencesKey("sync_feed_url")
         val FEEDS_JSON = stringPreferencesKey("feeds_json_v2")
@@ -65,6 +67,7 @@ class SettingsRepository(private val context: Context) {
             skipContacts = prefs[Keys.SKIP_CONTACTS] ?: true,
             warnHiddenNumber = prefs[Keys.WARN_HIDDEN_NUMBER] ?: true,
             warnSuspiciousForeign = prefs[Keys.WARN_SUSPICIOUS_FOREIGN] ?: true,
+            warnHighRiskPrefixes = prefs[Keys.WARN_HIGH_RISK_PREFIXES] ?: true,
             fallbackNotification = prefs[Keys.FALLBACK_NOTIFICATION] ?: true,
             feeds = feeds,
             autoSyncEnabled = prefs[Keys.AUTO_SYNC_ENABLED] ?: true,
@@ -80,14 +83,10 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
-    /**
-     * Resolves configured feeds, automatically migrating v1.0 installs away from the
-     * defunct od.moi.gov.tw default URL while preserving any custom user-entered URL.
-     */
     private fun resolveFeeds(prefs: Preferences): List<DataFeedSource> {
         val saved = DataFeedSource.decodeList(prefs[Keys.FEEDS_JSON])
         if (saved != null) {
-            return saved
+            return DataFeedSource.mergeWithBuiltIns(saved)
         }
         val defaults = DataFeedSource.defaultBuiltInFeeds().toMutableList()
         val legacyUrl = prefs[Keys.LEGACY_SYNC_FEED_URL]?.trim().orEmpty()
@@ -112,11 +111,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun migrateLegacyFeedsIfNeeded() {
         context.dataStore.edit { prefs ->
-            if (prefs[Keys.FEEDS_JSON].isNullOrBlank()) {
-                val resolved = resolveFeeds(prefs)
-                prefs[Keys.FEEDS_JSON] = DataFeedSource.encodeList(resolved)
-                prefs.remove(Keys.LEGACY_SYNC_FEED_URL)
-            }
+            val resolved = resolveFeeds(prefs)
+            prefs[Keys.FEEDS_JSON] = DataFeedSource.encodeList(resolved)
+            prefs.remove(Keys.LEGACY_SYNC_FEED_URL)
         }
     }
 
@@ -134,6 +131,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setWarnSuspiciousForeign(enabled: Boolean) {
         context.dataStore.edit { it[Keys.WARN_SUSPICIOUS_FOREIGN] = enabled }
+    }
+
+    suspend fun setWarnHighRiskPrefixes(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.WARN_HIGH_RISK_PREFIXES] = enabled }
     }
 
     suspend fun setFallbackNotification(enabled: Boolean) {

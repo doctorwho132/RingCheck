@@ -31,7 +31,8 @@ interface OnlineNumberLookup {
 
 /**
  * Pluggable HTTP online lookup client supporting URL placeholders `{number}` (normalized)
- * and `{raw}` (original incoming string), optional auth header, and strict timeout.
+ * and `{raw}` (original incoming string), optional auth header, strict timeout, and
+ * native parsing for both generic RingCheck JSON and Tellows JSON API responses.
  */
 class HttpOnlineLookupClient(
     private val baseClient: OkHttpClient = OkHttpClient()
@@ -88,6 +89,12 @@ class HttpOnlineLookupClient(
             return null
         }
 
+        // Native support for Tellows API response: { "tellows": { "score": 8, "comments": 12, ... } }
+        val tellows = root.optJSONObject("tellows")
+        if (tellows != null) {
+            return parseTellowsObject(tellows)
+        }
+
         val obj = root.optJSONObject("data") ?: root.optJSONObject("result") ?: root
         if (obj.has("found") && !obj.optBoolean("found", true)) {
             return null
@@ -124,5 +131,48 @@ class HttpOnlineLookupClient(
             note = note,
             reportCount = reports
         )
+    }
+
+    private fun parseTellowsObject(tellows: JSONObject): OnlineLookupResponse? {
+        val score = tellows.optInt("score", 5)
+        val comments = tellows.optInt("comments", 0)
+        val searches = tellows.optInt("searches", 0)
+        val location = tellows.optString("location", "").trim()
+        val callerName = tellows.optJSONObject("callerNames")
+            ?.optJSONArray("caller")
+            ?.optString(0, "")
+            ?.trim()
+            .orEmpty()
+
+        // Tellows score 5 with 0 comments means neutral / unrated
+        if (score == 5 && comments == 0 && callerName.isEmpty()) return null
+
+        val (risk, category, defaultLabel) = when {
+            score >= 7 -> Triple(RiskLevel.HIGH, CallerCategory.SCAM, "Tellows 高風險騷擾／詐騙（評分 $score/9）")
+            score == 6 -> Triple(RiskLevel.MEDIUM, CallerCategory.TELEMARKETING, "Tellows 疑似推銷／騷擾（評分 $score/9）")
+            score <= 3 -> Triple(RiskLevel.SAFE, CallerCategory.BUSINESS, "Tellows 評分良好號碼（評分 $score/9）")
+            else -> Triple(RiskLevel.CAUTION, CallerCategory.UNKNOWN, "Tellows 中性評分（$score/9）")
+        }
+
+        val label = callerName.ifEmpty { defaultLabel }
+        val note = buildString {
+            append("Tellows 風險評分 $score/9")
+            if (comments > 0) append("・$comments 則評論")
+            if (searches > 0) append("・$searches 次查詢")
+            if (location.isNotEmpty()) append("・$location")
+        }
+
+        return OnlineLookupResponse(
+            label = label,
+            category = category,
+            riskLevel = risk,
+            note = note,
+            reportCount = comments.coerceAtLeast(1)
+        )
+    }
+
+    companion object {
+        const val TELLOWS_API_TEMPLATE =
+            "https://www.tellows.tw/basic/num/{number}?json=1&partner=YOUR_PARTNER&apikeyMd5=YOUR_MD5_KEY"
     }
 }

@@ -1,0 +1,105 @@
+name: Ingest Approved Community Number Report
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  ingest:
+    if: github.event.label.name == 'approved'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Parse issue and update data/community-spam.json
+        id: parse
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os, pathlib, re
+
+          body = os.environ.get("ISSUE_BODY", "")
+          issue_num = os.environ.get("ISSUE_NUMBER", "")
+
+          def extract(keys):
+              for k in keys:
+                  m = re.search(rf"^\s*[-*]?\s*{k}\s*[:：]\s*(.+)$", body, flags=re.M | re.I)
+                  if m:
+                      return m.group(1).strip()
+              return ""
+
+          raw_phone = extract(["phone", "number", "電話號碼", "號碼"])
+          label = extract(["label", "name", "標籤名稱", "標籤"])
+          category = extract(["category", "分類"]).upper() or "SCAM"
+          risk = extract(["riskLevel", "risk", "風險等級", "風險"]).upper() or "HIGH"
+          note = extract(["note", "備註", "說明"])
+
+          digits = re.sub(r"\D", "", raw_phone)
+          if raw_phone.strip().startswith("+") and not digits.startswith("886"):
+              normalized = "+" + digits
+          elif digits.startswith("886") and len(digits) >= 10:
+              rest = digits[3:]
+              normalized = rest if rest.startswith("0") else "0" + rest
+          else:
+              normalized = digits
+
+          if len(normalized) < 3 or not label:
+              raise SystemExit(f"Invalid report fields: phone={raw_phone!r}, label={label!r}")
+
+          path = pathlib.Path("data/community-spam.json")
+          entries = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+          by_phone = {e.get("p"): e for e in entries if e.get("p")}
+
+          new_entry = {
+              "p": normalized,
+              "l": label[:80],
+              "c": category,
+              "r": risk,
+          }
+          if note:
+              new_entry["n"] = f"{note[:100]}（社群回報 #{issue_num}）"
+          else:
+              new_entry["n"] = f"社群回報審核收錄（#{issue_num}）"
+
+          by_phone[normalized] = new_entry
+          updated = list(by_phone.values())
+          path.write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          manifest_path = pathlib.Path("data/manifest.json")
+          if manifest_path.exists():
+              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+              manifest.setdefault("datasets", {})["community-spam.json"] = len(updated)
+              manifest["totalEntries"] = sum(manifest["datasets"].values())
+              manifest["updatedAtUtc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"phone={normalized}\n")
+              out.write(f"label={label}\n")
+          PY
+
+      - name: Commit updated community-spam.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/community-spam.json data/manifest.json
+          if ! git diff --cached --quiet; then
+            git commit -m "data(community): add ${{ steps.parse.outputs.phone }} via #${{ github.event.issue.number }}"
+            git push origin HEAD:main
+          fi
+
+      - name: Comment and close issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue comment "${{ github.event.issue.number }}" \
+            --body "✅ 已審核並收錄至 \`data/community-spam.json\`：\`${{ steps.parse.outputs.phone }}\`（${{ steps.parse.outputs.label }}）。App 下次同步即可生效！"
+          gh issue close "${{ github.event.issue.number }}"

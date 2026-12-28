@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,17 +16,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,11 +41,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ringcheck.app.domain.CallerCategory
 import com.ringcheck.app.domain.LookupResult
 import com.ringcheck.app.domain.RiskLevel
+import com.ringcheck.app.ui.ExternalLookupHelper
 import com.ringcheck.app.ui.theme.riskPaletteFor
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -65,12 +74,14 @@ fun RiskBadge(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LookupResultCard(
     result: LookupResult,
     onTagClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val palette = riskPaletteFor(result.riskLevel)
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -138,13 +149,53 @@ fun LookupResultCard(
                 )
             }
 
-            if (onTagClick != null && result.normalizedNumber != "HIDDEN") {
+            if (result.normalizedNumber != "HIDDEN") {
                 Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = onTagClick,
-                    modifier = Modifier.fillMaxWidth()
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("標記或回報此號碼")
+                    if (onTagClick != null) {
+                        OutlinedButton(
+                            onClick = onTagClick,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("本機標記", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { ExternalLookupHelper.openGoogleSearch(context, result.normalizedNumber) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Google 反查", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = { ExternalLookupHelper.openTellowsTaiwan(context, result.normalizedNumber) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Tellows 反查", style = MaterialTheme.typography.labelMedium)
+                    }
+                    TextButton(
+                        onClick = {
+                            ExternalLookupHelper.openCommunityReport(
+                                context = context,
+                                rawNumber = result.normalizedNumber,
+                                label = if (result.riskLevel == RiskLevel.UNKNOWN) "" else result.label,
+                                category = if (result.category == CallerCategory.UNKNOWN) CallerCategory.SCAM else result.category,
+                                riskLevel = if (result.riskLevel == RiskLevel.UNKNOWN) RiskLevel.HIGH else result.riskLevel,
+                                note = result.detailNote
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("回報至社群庫", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
@@ -163,6 +214,7 @@ fun TagNumberBottomSheet(
     onDismiss: () -> Unit,
     onSave: (number: String, label: String, category: CallerCategory, risk: RiskLevel, note: String) -> Unit
 ) {
+    val context = LocalContext.current
     var number by remember { mutableStateOf(initialNumber) }
     var label by remember { mutableStateOf(initialLabel) }
     var category by remember { mutableStateOf(initialCategory) }
@@ -174,6 +226,7 @@ fun TagNumberBottomSheet(
         CallerCategory.TELEMARKETING,
         CallerCategory.SUSPICIOUS_FOREIGN,
         CallerCategory.BANK,
+        CallerCategory.SCHOOL,
         CallerCategory.MEDICAL,
         CallerCategory.GOVERNMENT,
         CallerCategory.DELIVERY,
@@ -212,7 +265,7 @@ fun TagNumberBottomSheet(
                 value = label,
                 onValueChange = { label = it },
                 label = { Text("顯示標籤名稱") },
-                placeholder = { Text("例如：假冒銀行客服、房仲推銷、常用宅配") },
+                placeholder = { Text("例如：假冒銀行客服、信貸電銷、常用宅配") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -266,7 +319,7 @@ fun TagNumberBottomSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -286,7 +339,32 @@ fun TagNumberBottomSheet(
                     enabled = number.isNotBlank() && label.isNotBlank(),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("儲存標記")
+                    Text("儲存本機標記")
+                }
+            }
+
+            if (number.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(
+                    onClick = {
+                        if (label.isNotBlank()) {
+                            onSave(number, label, category, risk, note)
+                        }
+                        ExternalLookupHelper.openCommunityReport(
+                            context = context,
+                            rawNumber = number,
+                            label = label,
+                            category = category,
+                            riskLevel = risk,
+                            note = note
+                        )
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("同時投稿至 GitHub 社群反詐資料庫")
                 }
             }
         }

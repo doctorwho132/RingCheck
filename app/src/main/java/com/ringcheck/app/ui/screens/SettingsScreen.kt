@@ -62,6 +62,7 @@ fun SettingsScreen(
     onToggleSkipContacts: (Boolean) -> Unit,
     onToggleWarnHidden: (Boolean) -> Unit,
     onToggleWarnForeign: (Boolean) -> Unit,
+    onToggleWarnHighRiskPrefixes: (Boolean) -> Unit,
     onToggleFallbackNotification: (Boolean) -> Unit,
     onToggleFeed: (feedId: String, enabled: Boolean) -> Unit,
     onSyncFeed: (feedId: String) -> Unit,
@@ -143,7 +144,7 @@ fun SettingsScreen(
                         }
                     }
                     Text(
-                        text = "由 GitHub Actions 每日清洗官方公開資料並透過 CDN 穩定分發。衝突優先順序：本機自訂標記 > 反詐／電銷 > 官方機構庫。",
+                        text = "由 GitHub Actions 每日清洗官方公開資料並透過 CDN 穩定分發。衝突優先順序：本機自訂標記 > 反詐黑名單 > 官方電銷／客服 > 官方機構庫。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -263,6 +264,14 @@ fun SettingsScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
                     SettingToggleRow(
+                        title = "積極高風險號段離線警示",
+                        subtitle = "070 網路電話與 0203／0204 付費語音標記異常留意；高風險境外國碼（+855/+95/+856/+63/+86/+852）升級高風險紅牌警示",
+                        checked = settings.warnHighRiskPrefixes,
+                        onCheckedChange = onToggleWarnHighRiskPrefixes
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                    SettingToggleRow(
                         title = "未顯示號碼提醒",
                         subtitle = "收到隱藏號碼／私人來電時顯示提醒卡片",
                         checked = settings.warnHiddenNumber,
@@ -288,14 +297,28 @@ fun SettingsScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "可擴充線上查詢 API（選用）",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "可擴充線上查詢 API（選用）",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(
+                            onClick = {
+                                apiUrl = com.ringcheck.app.data.HttpOnlineLookupClient.TELLOWS_API_TEMPLATE
+                                apiEnabled = true
+                            }
+                        ) {
+                            Text("套用 Tellows 範本")
+                        }
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "若本地資料庫查無此號碼，響鈴時先於毫秒內顯示歸屬地與 NCC 業者分析，並同時非同步呼叫此 API 即時更新與快取。",
+                        text = "若本地資料庫查無此號碼，響鈴時先於毫秒內顯示歸屬地與 NCC 業者分析，並同時非同步呼叫此 API（原生相容一般 JSON 與 Tellows JSON）。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

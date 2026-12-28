@@ -190,6 +190,7 @@ fun LookupScreen(
                             CallerCategory.TELEMARKETING,
                             CallerCategory.BANK,
                             CallerCategory.GOVERNMENT,
+                            CallerCategory.SCHOOL,
                             CallerCategory.MEDICAL,
                             CallerCategory.DELIVERY,
                             CallerCategory.BUSINESS,
