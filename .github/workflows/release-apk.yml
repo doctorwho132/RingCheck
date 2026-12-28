@@ -1,0 +1,80 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug
+
+      - name: Prepare APK file name
+        id: apk
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            APK_NAME="RingCheck-${TAG}-debug.apk"
+          else
+            TAG="dev-${GITHUB_SHA::7}"
+            APK_NAME="RingCheck-${TAG}-debug.apk"
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          echo "name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.name }}
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.apk.outputs.tag }}"
+          APK="${{ steps.apk.outputs.name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --title "${TAG} — 響查 RingCheck" \
+              --notes "響查 RingCheck Android 10+（API 29+）自動建置發布：
+
+          - 來電僅提示不攔截（CallScreeningService）
+          - 響鈴可拖曳懸浮辨識卡片，接聽／掛斷立即自動消失
+          - 未授權懸浮視窗時自動降級高優先彈出通知
+          - 內建台灣基礎資料庫、區碼／境外／變造 +886 啟發式警示
+          - WorkManager 公開資料 JSON/CSV 定期同步、自訂線上查詢 API（並行非同步更新＋快取）
+          - 儀表板權限一鍵引導、模擬來電測試、歷史紀錄標記與 CSV/JSON 匯入匯出"
+          fi
