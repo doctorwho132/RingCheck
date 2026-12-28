@@ -1,5 +1,6 @@
 package com.ringcheck.app.data
 
+import com.ringcheck.app.data.db.PhoneEntryEntity
 import com.ringcheck.app.domain.CallerCategory
 import com.ringcheck.app.domain.DataSourceType
 import com.ringcheck.app.domain.RiskLevel
@@ -8,6 +9,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeedParserTest {
+
+    @Test
+    fun parseCompactRingCheckJsonWithFeedMetadata() {
+        val payload = """
+            [
+              {"p":"0223493456","l":"臺灣銀行","c":"BANK","r":"SAFE","n":"金管會登記金融機構"},
+              {"p":"0225553000","l":"臺北市立聯合醫院","c":"MEDICAL","r":"SAFE","n":"部立及直轄市立醫院"}
+            ]
+        """.trimIndent()
+
+        val parsed = FeedParser.parseAuto(
+            content = payload,
+            defaultSource = DataSourceType.OPEN_DATA,
+            feedId = "banks",
+            priority = PhoneEntryEntity.PRIORITY_OFFICIAL_FEED
+        )
+        assertEquals(2, parsed.size)
+        assertEquals("banks", parsed[0].feedId)
+        assertEquals(PhoneEntryEntity.PRIORITY_OFFICIAL_FEED, parsed[0].priority)
+        assertEquals(CallerCategory.BANK.name, parsed[0].category)
+        assertEquals(CallerCategory.MEDICAL.name, parsed[1].category)
+    }
 
     @Test
     fun parseMoiNestedOpenDataJson() {
@@ -32,7 +55,7 @@ class FeedParserTest {
             }
         """.trimIndent()
 
-        val parsed = FeedParser.parseAuto(payload, DataSourceType.OPEN_DATA)
+        val parsed = FeedParser.parseAuto(payload, DataSourceType.OPEN_DATA, feedId = "custom", priority = 70)
         assertEquals(2, parsed.size)
 
         val first = parsed.first { it.normalizedNumber == "0911222333" }
@@ -53,7 +76,7 @@ class FeedParserTest {
             "02-2745-8080","中國信託客服","BANK","SAFE","官方客服"
         """.trimIndent()
 
-        val entries = FeedParser.parseCsv(csv, DataSourceType.USER_TAG)
+        val entries = FeedParser.parseCsv(csv, DataSourceType.USER_TAG, feedId = PhoneEntryEntity.FEED_USER, priority = 100)
         assertEquals(2, entries.size)
         assertEquals("要求操作 ATM, 務必小心", entries[0].note)
 

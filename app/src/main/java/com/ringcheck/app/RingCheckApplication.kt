@@ -58,7 +58,8 @@ class RingCheckApplication : Application() {
             val settings = container.settingsRepository.getCurrentSettings()
             container.dataSyncManager.schedulePeriodicSync(
                 enabled = settings.autoSyncEnabled,
-                intervalHours = settings.syncIntervalHours
+                intervalHours = settings.syncIntervalHours,
+                wifiOnly = settings.syncWifiOnly
             )
         }
     }

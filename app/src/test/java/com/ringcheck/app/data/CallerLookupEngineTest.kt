@@ -1,5 +1,6 @@
 package com.ringcheck.app.data
 
+import com.ringcheck.app.data.db.FeedCountRow
 import com.ringcheck.app.data.db.PhoneEntryDao
 import com.ringcheck.app.data.db.PhoneEntryEntity
 import com.ringcheck.app.domain.CallerCategory
@@ -21,43 +22,109 @@ import java.util.concurrent.TimeUnit
 class CallerLookupEngineTest {
 
     private class FakePhoneEntryDao(initial: List<PhoneEntryEntity> = emptyList()) : PhoneEntryDao {
-        private val map = LinkedHashMap<String, PhoneEntryEntity>().apply {
-            initial.forEach { put(it.normalizedNumber, it) }
+        private val map = LinkedHashMap<Pair<String, String>, PhoneEntryEntity>().apply {
+            initial.forEach { put(it.normalizedNumber to it.feedId, it) }
         }
         private val state = MutableStateFlow(map.values.toList())
 
         override suspend fun findByKeys(keys: List<String>): PhoneEntryEntity? {
-            return keys.firstNotNullOfOrNull { map[it] }
+            return map.values
+                .filter { it.normalizedNumber in keys }
+                .sortedWith(compareByDescending<PhoneEntryEntity> { it.priority }.thenByDescending { it.updatedAt })
+                .firstOrNull()
         }
 
-        override fun observeAll(): Flow<List<PhoneEntryEntity>> = state
+        override fun observeFilteredLimited(query: String, category: String?, limit: Int): Flow<List<PhoneEntryEntity>> {
+            return state.map { list ->
+                list.filter {
+                    (category == null || it.category == category) &&
+                        (query.isEmpty() || it.label.contains(query) || it.normalizedNumber.contains(query))
+                }.sortedByDescending { it.priority }.take(limit)
+            }
+        }
+
         override suspend fun getAll(): List<PhoneEntryEntity> = map.values.toList()
-        override fun search(query: String): Flow<List<PhoneEntryEntity>> = state.map { list ->
-            list.filter { it.label.contains(query) || it.normalizedNumber.contains(query) }
-        }
+        override suspend fun getByFeedId(feedId: String): List<PhoneEntryEntity> =
+            map.values.filter { it.feedId == feedId }
 
-        override fun observeCount(): Flow<Int> = state.map { it.size }
+        override fun observeCount(): Flow<Int> = state.map { list -> list.map { it.normalizedNumber }.toSet().size }
         override suspend fun count(): Int = map.size
 
+        override fun observeFeedCounts(): Flow<List<FeedCountRow>> = state.map { list ->
+            list.groupBy { it.feedId }.map { (fid, items) -> FeedCountRow(fid, items.size) }
+        }
+
         override suspend fun upsert(entry: PhoneEntryEntity) {
-            map[entry.normalizedNumber] = entry
+            map[entry.normalizedNumber to entry.feedId] = entry
             state.value = map.values.toList()
         }
 
         override suspend fun upsertAll(entries: List<PhoneEntryEntity>) {
-            entries.forEach { map[it.normalizedNumber] = it }
+            entries.forEach { map[it.normalizedNumber to it.feedId] = it }
             state.value = map.values.toList()
         }
 
-        override suspend fun deleteByNumber(normalizedNumber: String) {
-            map.remove(normalizedNumber)
+        override suspend fun deleteByNumberAndFeed(normalizedNumber: String, feedId: String) {
+            map.remove(normalizedNumber to feedId)
             state.value = map.values.toList()
         }
 
-        override suspend fun deleteBySource(source: String) {
-            map.entries.removeIf { it.value.source == source }
+        override suspend fun deleteByFeedId(feedId: String) {
+            map.entries.removeIf { it.key.second == feedId }
             state.value = map.values.toList()
         }
+    }
+
+    @Test
+    fun strictPriorityConflictResolutionAndFeedReplacement() = runTest {
+        val dao = FakePhoneEntryDao()
+        val official = PhoneEntryEntity(
+            normalizedNumber = "0223493456",
+            feedId = "banks",
+            rawNumber = "02-23493456",
+            label = "臺灣銀行",
+            category = CallerCategory.BANK.name,
+            riskLevel = RiskLevel.SAFE.name,
+            source = DataSourceType.OPEN_DATA.name,
+            priority = PhoneEntryEntity.PRIORITY_OFFICIAL_FEED
+        )
+        val spamFeed = PhoneEntryEntity(
+            normalizedNumber = "0223493456",
+            feedId = "community-spam",
+            rawNumber = "0223493456",
+            label = "疑似冒用銀行推銷",
+            category = CallerCategory.TELEMARKETING.name,
+            riskLevel = RiskLevel.MEDIUM.name,
+            source = DataSourceType.OPEN_DATA.name,
+            priority = PhoneEntryEntity.PRIORITY_SPAM_FEED
+        )
+        val userTag = PhoneEntryEntity(
+            normalizedNumber = "0223493456",
+            feedId = PhoneEntryEntity.FEED_USER,
+            rawNumber = "0223493456",
+            label = "我的分行理專",
+            category = CallerCategory.USER_TAG.name,
+            riskLevel = RiskLevel.SAFE.name,
+            source = DataSourceType.USER_TAG.name,
+            priority = PhoneEntryEntity.PRIORITY_USER
+        )
+
+        dao.upsertAll(listOf(official, spamFeed))
+        val engine = CallerLookupEngine(dao, HttpOnlineLookupClient())
+
+        // Spam feed (70) beats Official feed (30)
+        val res1 = engine.lookupLocalImmediate("0223493456", AppSettings())
+        assertEquals("疑似冒用銀行推銷", res1.label)
+
+        // User tag (100) beats Spam feed (70) and Official feed (30)
+        dao.upsert(userTag)
+        val res2 = engine.lookupLocalImmediate("0223493456", AppSettings())
+        assertEquals("我的分行理專", res2.label)
+
+        // Replacing "banks" feed never touches user tag
+        dao.replaceFeedEntries("banks", emptyList())
+        val res3 = engine.lookupLocalImmediate("0223493456", AppSettings())
+        assertEquals("我的分行理專", res3.label)
     }
 
     @Test
@@ -66,12 +133,10 @@ class CallerLookupEngineTest {
         val engine = CallerLookupEngine(dao, HttpOnlineLookupClient())
         val settings = AppSettings(warnSuspiciousForeign = true)
 
-        // Direct domestic call -> SAFE
         val domestic = engine.lookupLocalImmediate("0221821988", settings)
         assertEquals(RiskLevel.SAFE, domestic.riskLevel)
         assertTrue(domestic.label.contains("玉山銀行"))
 
-        // Spoofed +886221821988 -> escalated to HIGH risk impersonation warning
         val spoofed = engine.lookupLocalImmediate("+886221821988", settings)
         assertEquals(RiskLevel.HIGH, spoofed.riskLevel)
         assertEquals(CallerCategory.SUSPICIOUS_FOREIGN, spoofed.category)
@@ -99,20 +164,17 @@ class CallerLookupEngineTest {
             val emissions = engine.lookupFlow("0955111222", settings).toList()
             assertEquals(2, emissions.size)
 
-            // 1st emission: immediate local heuristic with online checking flag
             assertEquals(RiskLevel.UNKNOWN, emissions[0].riskLevel)
             assertTrue(emissions[0].isOnlineChecking)
 
-            // 2nd emission: enriched result from online API
             assertEquals(RiskLevel.HIGH, emissions[1].riskLevel)
             assertEquals("線上通報假客服", emissions[1].label)
             assertEquals(DataSourceType.ONLINE_API, emissions[1].source)
             assertFalse(emissions[1].isOnlineChecking)
 
-            // Cached into local DB for future offline hits
             val cached = dao.findByKeys(listOf("0955111222"))
             assertEquals("線上通報假客服", cached?.label)
-            assertEquals(DataSourceType.ONLINE_CACHE.name, cached?.source)
+            assertEquals(PhoneEntryEntity.FEED_ONLINE_CACHE, cached?.feedId)
         } finally {
             server.shutdown()
         }

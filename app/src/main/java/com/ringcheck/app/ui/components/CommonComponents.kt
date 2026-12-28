@@ -174,6 +174,8 @@ fun TagNumberBottomSheet(
         CallerCategory.TELEMARKETING,
         CallerCategory.SUSPICIOUS_FOREIGN,
         CallerCategory.BANK,
+        CallerCategory.MEDICAL,
+        CallerCategory.GOVERNMENT,
         CallerCategory.DELIVERY,
         CallerCategory.BUSINESS,
         CallerCategory.USER_TAG

@@ -89,14 +89,16 @@ private fun RingCheckApp(viewModel: RingCheckViewModel) {
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val dbEntryCount by viewModel.dbEntryCount.collectAsStateWithLifecycle()
+    val feedCounts by viewModel.feedCounts.collectAsStateWithLifecycle()
     val totalCallLogs by viewModel.totalCallLogs.collectAsStateWithLifecycle()
     val riskCallLogs by viewModel.riskCallLogs.collectAsStateWithLifecycle()
     val recentLogs by viewModel.recentLogs.collectAsStateWithLifecycle()
-    val allEntries by viewModel.allEntries.collectAsStateWithLifecycle()
+    val filteredEntries by viewModel.filteredEntries.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val manualLookupResult by viewModel.manualLookupResult.collectAsStateWithLifecycle()
-    val isOverlayShowing by viewModel.isOverlayShowing.collectAsStateWithLifecycle()
-    val lastActiveResult by viewModel.lastActiveResult.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val syncingFeedId by viewModel.syncingFeedId.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(snackbarMessage) {
@@ -106,7 +108,6 @@ private fun RingCheckApp(viewModel: RingCheckViewModel) {
         }
     }
 
-    // Refresh permission statuses whenever returning from system settings or role dialog
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -235,8 +236,8 @@ private fun RingCheckApp(viewModel: RingCheckViewModel) {
                     dbEntryCount = dbEntryCount,
                     totalCallLogs = totalCallLogs,
                     riskCallLogs = riskCallLogs,
-                    isOverlayShowing = isOverlayShowing,
-                    lastActiveResult = lastActiveResult,
+                    recentLogs = recentLogs,
+                    isSyncing = isSyncing,
                     onToggleDetection = viewModel::setDetectionEnabled,
                     onRequestCallScreeningRole = {
                         val intent = PermissionHelper.createCallScreeningRoleIntent(context)
@@ -252,8 +253,9 @@ private fun RingCheckApp(viewModel: RingCheckViewModel) {
                     onRequestRuntimePermissions = {
                         runtimePermLauncher.launch(PermissionHelper.runtimePermissionsToRequest())
                     },
-                    onSimulateCall = viewModel::simulateIncomingCall,
-                    onDismissSimulatedCall = viewModel::dismissSimulatedCall
+                    onSyncAllNow = viewModel::syncAllFeeds,
+                    onOpenSettings = { selectedTab = NavTab.SETTINGS.ordinal },
+                    onOpenHistory = { selectedTab = NavTab.HISTORY.ordinal }
                 )
 
                 NavTab.HISTORY -> HistoryScreen(
@@ -263,8 +265,13 @@ private fun RingCheckApp(viewModel: RingCheckViewModel) {
                 )
 
                 NavTab.LOOKUP -> LookupScreen(
-                    entries = allEntries,
+                    entries = filteredEntries,
+                    totalDbCount = dbEntryCount,
+                    searchQuery = searchQuery,
+                    selectedCategory = selectedCategory,
                     manualLookupResult = manualLookupResult,
+                    onSearchQueryChange = viewModel::updateSearchQuery,
+                    onCategoryChange = viewModel::updateSelectedCategory,
                     onManualLookup = viewModel::performManualLookup,
                     onSaveEntry = viewModel::saveCustomEntry,
                     onDeleteEntry = viewModel::deleteEntry,
@@ -277,13 +284,19 @@ private fun RingCheckApp(viewModel: RingCheckViewModel) {
 
                 NavTab.SETTINGS -> SettingsScreen(
                     settings = settings,
+                    feedCounts = feedCounts,
                     isSyncing = isSyncing,
+                    syncingFeedId = syncingFeedId,
                     onToggleSkipContacts = viewModel::setSkipContacts,
                     onToggleWarnHidden = viewModel::setWarnHiddenNumber,
                     onToggleWarnForeign = viewModel::setWarnSuspiciousForeign,
                     onToggleFallbackNotification = viewModel::setFallbackNotification,
-                    onSaveSyncConfig = viewModel::saveSyncSettings,
-                    onSyncNow = viewModel::syncNow,
+                    onToggleFeed = viewModel::toggleFeed,
+                    onSyncFeed = viewModel::syncSingleFeed,
+                    onSyncAllFeeds = viewModel::syncAllFeeds,
+                    onAddCustomFeed = viewModel::addCustomFeed,
+                    onRemoveCustomFeed = viewModel::removeCustomFeed,
+                    onSaveSyncSchedule = viewModel::saveSyncSchedule,
                     onSaveOnlineApiConfig = viewModel::saveOnlineApiSettings,
                     onTestOnlineApi = viewModel::testOnlineApi
                 )

@@ -28,6 +28,7 @@ enum class CallerCategory(val displayName: String, val defaultRisk: RiskLevel) {
     HIDDEN_NUMBER("未顯示號碼", RiskLevel.CAUTION),
     BANK("銀行金融", RiskLevel.SAFE),
     GOVERNMENT("政府機關", RiskLevel.SAFE),
+    MEDICAL("醫療院所", RiskLevel.SAFE),
     DELIVERY("物流外送", RiskLevel.SAFE),
     BUSINESS("一般商家", RiskLevel.SAFE),
     USER_TAG("自訂標記", RiskLevel.UNKNOWN),
@@ -42,8 +43,9 @@ enum class CallerCategory(val displayName: String, val defaultRisk: RiskLevel) {
                 v.contains("TELE") || v.contains("SPAM") || v.contains("AD") || v.contains("推銷") || v.contains("貸款") || v.contains("廣告") -> TELEMARKETING
                 v.contains("FOREIGN") || v.contains("SPOOF") || v.contains("境外") || v.contains("變造") -> SUSPICIOUS_FOREIGN
                 v.contains("HIDDEN") || v.contains("PRIVATE") || v.contains("未顯示") -> HIDDEN_NUMBER
-                v.contains("BANK") || v.contains("銀行") || v.contains("金融") || v.contains("證券") -> BANK
-                v.contains("GOV") || v.contains("政府") || v.contains("警") || v.contains("機關") -> GOVERNMENT
+                v.contains("BANK") || v.contains("銀行") || v.contains("金融") || v.contains("證券") || v.contains("保險") -> BANK
+                v.contains("MED") || v.contains("HOSP") || v.contains("CLINIC") || v.contains("醫院") || v.contains("診所") || v.contains("藥局") || v.contains("醫療") -> MEDICAL
+                v.contains("GOV") || v.contains("政府") || v.contains("警") || v.contains("郵") || v.contains("消防") || v.contains("機關") -> GOVERNMENT
                 v.contains("DELIV") || v.contains("物流") || v.contains("外送") || v.contains("快遞") -> DELIVERY
                 v.contains("BIZ") || v.contains("BUSINESS") || v.contains("MERCHANT") || v.contains("商家") || v.contains("客服") -> BUSINESS
                 v.contains("USER") || v.contains("自訂") -> USER_TAG
@@ -55,8 +57,8 @@ enum class CallerCategory(val displayName: String, val defaultRisk: RiskLevel) {
 
 enum class DataSourceType(val displayName: String) {
     USER_TAG("本機自訂標記"),
-    OPEN_DATA("公開反詐資料庫"),
-    SEED("內建基礎資料庫"),
+    OPEN_DATA("公開開放資料庫"),
+    SEED("內建官方資料庫"),
     ONLINE_API("線上 API 查詢"),
     ONLINE_CACHE("線上查詢快取"),
     HEURISTIC("號碼特徵分析");

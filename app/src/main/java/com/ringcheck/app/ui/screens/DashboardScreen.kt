@@ -1,10 +1,7 @@
 package com.ringcheck.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,40 +14,35 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ringcheck.app.data.AppSettings
-import com.ringcheck.app.domain.LookupResult
+import com.ringcheck.app.data.db.CallLogEntity
+import com.ringcheck.app.domain.RiskLevel
 import com.ringcheck.app.ui.PermissionStatus
-import com.ringcheck.app.ui.components.LookupResultCard
+import com.ringcheck.app.ui.components.RiskBadge
+import com.ringcheck.app.ui.components.formatTimestamp
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DashboardScreen(
     settings: AppSettings,
@@ -58,16 +50,17 @@ fun DashboardScreen(
     dbEntryCount: Int,
     totalCallLogs: Int,
     riskCallLogs: Int,
-    isOverlayShowing: Boolean,
-    lastActiveResult: LookupResult?,
+    recentLogs: List<CallLogEntity>,
+    isSyncing: Boolean,
     onToggleDetection: (Boolean) -> Unit,
     onRequestCallScreeningRole: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestRuntimePermissions: () -> Unit,
-    onSimulateCall: (number: String?, isHidden: Boolean) -> Unit,
-    onDismissSimulatedCall: () -> Unit
+    onSyncAllNow: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenHistory: () -> Unit
 ) {
-    var simNumberInput by remember { mutableStateOf("0900000165") }
+    val enabledFeedsCount = settings.feeds.count { it.enabled }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -136,7 +129,7 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         StatChip(
-                            label = "本地資料庫",
+                            label = "本地號碼庫",
                             value = "$dbEntryCount 筆",
                             modifier = Modifier.weight(1f)
                         )
@@ -155,7 +148,78 @@ fun DashboardScreen(
             }
         }
 
-        // 2. One-Tap Permission & Role Onboarding Checklist
+        // 2. Database Sync Summary Card
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CloudSync,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "資料庫同步狀態",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        TextButton(onClick = onOpenSettings) {
+                            Text("管理來源 ($enabledFeedsCount/${settings.feeds.size})")
+                        }
+                    }
+
+                    Text(
+                        text = settings.lastSyncStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (settings.lastSyncTime > 0L) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "上次同步：${formatTimestamp(settings.lastSyncTime)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Button(
+                        onClick = onSyncAllNow,
+                        enabled = !isSyncing,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("正在更新公開資料庫…")
+                        } else {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("立即同步已啟用資料庫")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. One-Tap Permission & Role Onboarding Checklist
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -234,7 +298,7 @@ fun DashboardScreen(
             }
         }
 
-        // 3. Built-in Incoming Call Simulator
+        // 4. Recent Incoming Call Summary (up to 3 latest)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -242,123 +306,57 @@ fun DashboardScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "模擬來電測試",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "無需實際撥號即可測試本地比對、境外變造警示、懸浮卡片或降級通知效果。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AssistChip(
-                            onClick = {
-                                simNumberInput = "0900000165"
-                                onSimulateCall("0900000165", false)
-                            },
-                            label = { Text("詐騙示範號") }
-                        )
-                        AssistChip(
-                            onClick = {
-                                simNumberInput = "0221234567"
-                                onSimulateCall("0221234567", false)
-                            },
-                            label = { Text("推銷電話") }
-                        )
-                        AssistChip(
-                            onClick = {
-                                simNumberInput = "+886221821988"
-                                onSimulateCall("+886221821988", false)
-                            },
-                            label = { Text("+886 變造冒用銀行") }
-                        )
-                        AssistChip(
-                            onClick = {
-                                simNumberInput = "+85512345678"
-                                onSimulateCall("+85512345678", false)
-                            },
-                            label = { Text("境外號碼") }
-                        )
-                        AssistChip(
-                            onClick = {
-                                onSimulateCall(null, true)
-                            },
-                            label = { Text("未顯示號碼") }
-                        )
-                        AssistChip(
-                            onClick = {
-                                simNumberInput = "0221821988"
-                                onSimulateCall("0221821988", false)
-                            },
-                            label = { Text("玉山銀行客服") }
-                        )
-                        AssistChip(
-                            onClick = {
-                                simNumberInput = "0423456789"
-                                onSimulateCall("0423456789", false)
-                            },
-                            label = { Text("未知台中號碼") }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = simNumberInput,
-                        onValueChange = { simNumberInput = it },
-                        label = { Text("自訂測試號碼") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = { onSimulateCall(simNumberInput, false) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("模擬來電響鈴")
-                        }
-
-                        if (isOverlayShowing || lastActiveResult != null) {
-                            OutlinedButton(
-                                onClick = onDismissSimulatedCall,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
-                                ),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
-                            ) {
-                                Icon(Icons.Default.CallEnd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("模擬接聽／掛斷")
+                        Text(
+                            text = "最近來電偵測",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (recentLogs.isNotEmpty()) {
+                            TextButton(onClick = onOpenHistory) {
+                                Text("查看全部")
                             }
                         }
                     }
 
-                    if (lastActiveResult != null) {
-                        Spacer(modifier = Modifier.height(12.dp))
+                    val preview = recentLogs.take(3)
+                    if (preview.isEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "最近一次偵測預覽",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "目前尚無陌生來電紀錄。完成上方權限設定後，當有非聯絡人來電時會自動即時辨識並記錄於此。",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LookupResultCard(result = lastActiveResult)
+                    } else {
+                        preview.forEachIndexed { idx, log ->
+                            if (idx > 0) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = log.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${log.phoneNumber}  •  ${formatTimestamp(log.timestamp)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                RiskBadge(riskLevel = RiskLevel.fromString(log.riskLevel))
+                            }
+                        }
                     }
                 }
             }

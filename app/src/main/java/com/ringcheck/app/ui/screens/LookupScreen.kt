@@ -57,34 +57,23 @@ import com.ringcheck.app.ui.components.TagNumberBottomSheet
 @Composable
 fun LookupScreen(
     entries: List<PhoneEntryEntity>,
+    totalDbCount: Int,
+    searchQuery: String,
+    selectedCategory: CallerCategory?,
     manualLookupResult: LookupResult?,
+    onSearchQueryChange: (String) -> Unit,
+    onCategoryChange: (CallerCategory?) -> Unit,
     onManualLookup: (String) -> Unit,
     onSaveEntry: (number: String, label: String, category: CallerCategory, risk: RiskLevel, note: String) -> Unit,
-    onDeleteEntry: (String) -> Unit,
+    onDeleteEntry: (normalizedNumber: String, feedId: String) -> Unit,
     onImportClick: () -> Unit,
     onExportJsonClick: () -> Unit,
     onExportCsvClick: () -> Unit
 ) {
-    var queryInput by remember { mutableStateOf("") }
-    var categoryFilter by remember { mutableStateOf<CallerCategory?>(null) }
     var showAddSheet by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<PhoneEntryEntity?>(null) }
     var taggingLookupResult by remember { mutableStateOf<LookupResult?>(null) }
     var showExportMenu by remember { mutableStateOf(false) }
-
-    val filteredEntries = remember(entries, queryInput, categoryFilter) {
-        entries.filter { entry ->
-            val matchesCat = categoryFilter == null ||
-                CallerCategory.fromString(entry.category) == categoryFilter
-            val q = queryInput.trim()
-            val matchesQuery = q.isEmpty() ||
-                entry.normalizedNumber.contains(q, ignoreCase = true) ||
-                entry.rawNumber.contains(q, ignoreCase = true) ||
-                entry.label.contains(q, ignoreCase = true) ||
-                entry.note.contains(q, ignoreCase = true)
-            matchesCat && matchesQuery
-        }
-    }
 
     Scaffold(
         floatingActionButton = {
@@ -153,7 +142,7 @@ fun LookupScreen(
                 }
             }
 
-            // Instant reverse lookup bar
+            // Instant reverse lookup + SQL search bar
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -161,16 +150,16 @@ fun LookupScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
-                        value = queryInput,
-                        onValueChange = { queryInput = it },
-                        placeholder = { Text("輸入號碼反查或關鍵字篩選…") },
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        placeholder = { Text("輸入號碼反查或關鍵字搜尋全庫…") },
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         modifier = Modifier.weight(1f)
                     )
                     Button(
-                        onClick = { onManualLookup(queryInput) },
-                        enabled = queryInput.isNotBlank()
+                        onClick = { onManualLookup(searchQuery) },
+                        enabled = searchQuery.isNotBlank()
                     ) {
                         Text("反查")
                     }
@@ -190,9 +179,9 @@ fun LookupScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterChip(
-                            selected = categoryFilter == null,
-                            onClick = { categoryFilter = null },
-                            label = { Text("全部 (${entries.size})") }
+                            selected = selectedCategory == null,
+                            onClick = { onCategoryChange(null) },
+                            label = { Text("全部 ($totalDbCount)") }
                         )
                     }
                     items(
@@ -201,21 +190,34 @@ fun LookupScreen(
                             CallerCategory.TELEMARKETING,
                             CallerCategory.BANK,
                             CallerCategory.GOVERNMENT,
+                            CallerCategory.MEDICAL,
                             CallerCategory.DELIVERY,
                             CallerCategory.BUSINESS,
                             CallerCategory.USER_TAG
                         )
                     ) { cat ->
                         FilterChip(
-                            selected = categoryFilter == cat,
-                            onClick = { categoryFilter = if (categoryFilter == cat) null else cat },
+                            selected = selectedCategory == cat,
+                            onClick = { onCategoryChange(if (selectedCategory == cat) null else cat) },
                             label = { Text(cat.displayName) }
                         )
                     }
                 }
             }
 
-            items(filteredEntries, key = { it.normalizedNumber }) { entry ->
+            item {
+                Text(
+                    text = if (totalDbCount > 100) {
+                        "依優先權顯示前 ${entries.size} 筆（本機資料庫共 $totalDbCount 筆，輸入關鍵字或號碼可即時搜尋全庫）"
+                    } else {
+                        "共顯示 ${entries.size} 筆資料"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            items(entries, key = { "${it.normalizedNumber}_${it.feedId}" }) { entry ->
                 val risk = RiskLevel.fromString(entry.riskLevel)
                 val source = DataSourceType.fromString(entry.source)
                 Card(
@@ -242,7 +244,7 @@ fun LookupScreen(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onDeleteEntry(entry.normalizedNumber) },
+                                    onClick = { onDeleteEntry(entry.normalizedNumber, entry.feedId) },
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
@@ -262,7 +264,7 @@ fun LookupScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${entry.normalizedNumber}  •  ${source.displayName}",
+                            text = "${entry.normalizedNumber}  •  ${source.displayName}（${entry.feedId}）",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -284,7 +286,7 @@ fun LookupScreen(
 
     if (showAddSheet) {
         TagNumberBottomSheet(
-            initialNumber = queryInput.filter { it.isDigit() || it == '+' },
+            initialNumber = searchQuery.filter { it.isDigit() || it == '+' },
             allowNumberEdit = true,
             onDismiss = { showAddSheet = false },
             onSave = onSaveEntry

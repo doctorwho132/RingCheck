@@ -4,37 +4,67 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+
+data class FeedCountRow(
+    val feedId: String,
+    val count: Int
+)
 
 @Dao
 interface PhoneEntryDao {
 
-    @Query("SELECT * FROM phone_entries WHERE normalizedNumber IN (:keys) LIMIT 1")
+    /**
+     * Resolves an incoming phone number honoring strict priority:
+     * User Tag (100) > Community Spam/Telemarketing (70) > Online Cache (60)
+     * > Custom Feeds (50) > Official Directories (30) > Built-in Seed (10).
+     */
+    @Query(
+        """
+        SELECT * FROM phone_entries
+        WHERE normalizedNumber IN (:keys)
+        ORDER BY priority DESC, updatedAt DESC
+        LIMIT 1
+        """
+    )
     suspend fun findByKeys(keys: List<String>): PhoneEntryEntity?
-
-    @Query("SELECT * FROM phone_entries ORDER BY updatedAt DESC")
-    fun observeAll(): Flow<List<PhoneEntryEntity>>
-
-    @Query("SELECT * FROM phone_entries ORDER BY updatedAt DESC")
-    suspend fun getAll(): List<PhoneEntryEntity>
 
     @Query(
         """
         SELECT * FROM phone_entries
-        WHERE normalizedNumber LIKE '%' || :query || '%'
-           OR rawNumber LIKE '%' || :query || '%'
-           OR label LIKE '%' || :query || '%'
-           OR note LIKE '%' || :query || '%'
-        ORDER BY updatedAt DESC
+        WHERE (:category IS NULL OR category = :category)
+          AND (
+            :query = ''
+            OR normalizedNumber LIKE '%' || :query || '%'
+            OR rawNumber LIKE '%' || :query || '%'
+            OR label LIKE '%' || :query || '%'
+            OR note LIKE '%' || :query || '%'
+          )
+        ORDER BY priority DESC, updatedAt DESC
+        LIMIT :limit
         """
     )
-    fun search(query: String): Flow<List<PhoneEntryEntity>>
+    fun observeFilteredLimited(
+        query: String,
+        category: String?,
+        limit: Int = 100
+    ): Flow<List<PhoneEntryEntity>>
 
-    @Query("SELECT COUNT(*) FROM phone_entries")
+    @Query("SELECT * FROM phone_entries ORDER BY priority DESC, updatedAt DESC")
+    suspend fun getAll(): List<PhoneEntryEntity>
+
+    @Query("SELECT * FROM phone_entries WHERE feedId = :feedId ORDER BY updatedAt DESC")
+    suspend fun getByFeedId(feedId: String): List<PhoneEntryEntity>
+
+    @Query("SELECT COUNT(DISTINCT normalizedNumber) FROM phone_entries")
     fun observeCount(): Flow<Int>
 
     @Query("SELECT COUNT(*) FROM phone_entries")
     suspend fun count(): Int
+
+    @Query("SELECT feedId, COUNT(*) AS count FROM phone_entries GROUP BY feedId")
+    fun observeFeedCounts(): Flow<List<FeedCountRow>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: PhoneEntryEntity)
@@ -42,11 +72,23 @@ interface PhoneEntryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entries: List<PhoneEntryEntity>)
 
-    @Query("DELETE FROM phone_entries WHERE normalizedNumber = :normalizedNumber")
-    suspend fun deleteByNumber(normalizedNumber: String)
+    @Query("DELETE FROM phone_entries WHERE normalizedNumber = :normalizedNumber AND feedId = :feedId")
+    suspend fun deleteByNumberAndFeed(normalizedNumber: String, feedId: String)
 
-    @Query("DELETE FROM phone_entries WHERE source = :source")
-    suspend fun deleteBySource(source: String)
+    @Query("DELETE FROM phone_entries WHERE feedId = :feedId")
+    suspend fun deleteByFeedId(feedId: String)
+
+    /**
+     * Atomically replaces all records belonging to a specific feed in batches
+     * so expired entries are removed while never touching other feeds or user tags.
+     */
+    @Transaction
+    suspend fun replaceFeedEntries(feedId: String, entries: List<PhoneEntryEntity>) {
+        deleteByFeedId(feedId)
+        entries.chunked(1000).forEach { batch ->
+            upsertAll(batch)
+        }
+    }
 }
 
 @Dao

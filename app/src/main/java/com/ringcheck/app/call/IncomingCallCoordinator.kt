@@ -5,21 +5,17 @@ import com.ringcheck.app.data.ContactsHelper
 import com.ringcheck.app.data.SettingsRepository
 import com.ringcheck.app.data.db.CallLogDao
 import com.ringcheck.app.data.db.CallLogEntity
-import com.ringcheck.app.domain.LookupResult
 import com.ringcheck.app.domain.PhoneNumberAnalyzer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Coordinates incoming call screening (both real calls from CallScreeningService
- * and in-app simulated test calls), managing fast local lookup, parallel online API
- * update, overlay/fallback notification presentation, and instant dismissal on call end.
+ * Coordinates real incoming call screening from RingCheckCallScreeningService:
+ * fast local lookup, optional parallel online API update, floating overlay or
+ * heads-up notification presentation, and instant dismissal on answer/hangup.
  */
 class IncomingCallCoordinator(
     private val settingsRepository: SettingsRepository,
@@ -34,60 +30,24 @@ class IncomingCallCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeLookupJob: Job? = null
 
-    private val _lastActiveResult = MutableStateFlow<LookupResult?>(null)
-    val lastActiveResult: StateFlow<LookupResult?> = _lastActiveResult.asStateFlow()
-
-    val isOverlayShowing: StateFlow<Boolean> = overlayController.isShowing
-
     fun onRealIncomingCall(rawNumber: String?, isRestrictedPresentation: Boolean) {
-        startIncomingFlow(
-            rawNumber = rawNumber,
-            isRestrictedPresentation = isRestrictedPresentation,
-            isSimulated = false
-        )
-    }
-
-    fun simulateIncomingCall(rawNumber: String?, isRestrictedPresentation: Boolean = false) {
-        startIncomingFlow(
-            rawNumber = rawNumber,
-            isRestrictedPresentation = isRestrictedPresentation,
-            isSimulated = true
-        )
-    }
-
-    fun dismissActiveAlert() {
-        activeLookupJob?.cancel()
-        activeLookupJob = null
-        callStateMonitor.stopMonitoring()
-        overlayController.dismiss()
-        notificationHelper.cancelFallbackAlert()
-    }
-
-    private fun startIncomingFlow(
-        rawNumber: String?,
-        isRestrictedPresentation: Boolean,
-        isSimulated: Boolean
-    ) {
         activeLookupJob?.cancel()
 
         activeLookupJob = scope.launch {
             val settings = settingsRepository.getCurrentSettings()
-            if (!isSimulated && !settings.detectionEnabled) return@launch
+            if (!settings.detectionEnabled) return@launch
 
             val isHidden = PhoneNumberAnalyzer.isHiddenNumber(rawNumber, isRestrictedPresentation)
             if (isHidden && !settings.warnHiddenNumber) {
                 return@launch
             }
 
-            // Skip saved contacts automatically on real incoming calls
-            if (!isSimulated && !isHidden && settings.skipContacts && contactsHelper.isInContacts(rawNumber)) {
+            if (!isHidden && settings.skipContacts && contactsHelper.isInContacts(rawNumber)) {
                 return@launch
             }
 
-            if (!isSimulated) {
-                callStateMonitor.startMonitoring {
-                    dismissActiveAlert()
-                }
+            callStateMonitor.startMonitoring {
+                dismissActiveAlert()
             }
 
             var insertedLogId: Long? = null
@@ -97,16 +57,12 @@ class IncomingCallCoordinator(
                 settings = settings,
                 isRestrictedPresentation = isRestrictedPresentation
             ).collect { result ->
-                _lastActiveResult.value = result
-
-                // Display floating overlay card if authorized; otherwise fall back to heads-up notification
                 if (overlayController.canDrawOverlays()) {
-                    overlayController.showOrUpdate(result, isSimulated = isSimulated)
+                    overlayController.showOrUpdate(result)
                 } else if (settings.fallbackNotification) {
                     notificationHelper.showFallbackAlert(result)
                 }
 
-                // Persist or update call log record
                 if (insertedLogId == null) {
                     insertedLogId = callLogDao.insert(
                         CallLogEntity(
@@ -118,8 +74,7 @@ class IncomingCallCoordinator(
                             source = result.source.name,
                             regionInfo = result.regionInfo,
                             detailNote = result.detailNote,
-                            timestamp = result.timestamp,
-                            isSimulated = isSimulated
+                            timestamp = result.timestamp
                         )
                     )
                 } else {
@@ -134,5 +89,13 @@ class IncomingCallCoordinator(
                 }
             }
         }
+    }
+
+    fun dismissActiveAlert() {
+        activeLookupJob?.cancel()
+        activeLookupJob = null
+        callStateMonitor.stopMonitoring()
+        overlayController.dismiss()
+        notificationHelper.cancelFallbackAlert()
     }
 }

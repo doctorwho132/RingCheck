@@ -10,6 +10,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.ringcheck.app.RingCheckApplication
 import com.ringcheck.app.data.db.PhoneEntryDao
+import com.ringcheck.app.data.db.PhoneEntryEntity
+import com.ringcheck.app.domain.CallerCategory
 import com.ringcheck.app.domain.DataSourceType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,76 +31,131 @@ class DataSyncManager(
     private val settingsRepository: SettingsRepository,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
         .build()
 ) {
 
     suspend fun ensureSeedDataLoaded() {
-        if (phoneEntryDao.count() == 0) {
-            phoneEntryDao.upsertAll(SeedDataProvider.defaultEntries())
-        }
+        settingsRepository.migrateLegacyFeedsIfNeeded()
+        // Always refresh built-in official seed entries cleanly (never touches user tags or synced feeds)
+        phoneEntryDao.replaceFeedEntries(PhoneEntryEntity.FEED_SEED, SeedDataProvider.defaultEntries())
     }
 
-    suspend fun syncFromConfiguredFeed(): SyncResult = withContext(Dispatchers.IO) {
+    suspend fun removeFeedData(feedId: String) {
+        phoneEntryDao.deleteByFeedId(feedId)
+    }
+
+    suspend fun syncSingleFeed(feedId: String): SyncResult = withContext(Dispatchers.IO) {
         val settings = settingsRepository.getCurrentSettings()
-        val url = settings.syncFeedUrl.trim()
-        if (url.isEmpty()) {
-            val msg = "未設定公開資料來源 URL"
+        val feed = settings.feeds.firstOrNull { it.id == feedId }
+            ?: return@withContext SyncResult(false, 0, "找不到指定的資料來源")
+        val res = syncFeedInternal(feed)
+        val now = System.currentTimeMillis()
+        settingsRepository.updateLastSyncResult(now, "${feed.name}：${res.message}")
+        res
+    }
+
+    suspend fun syncAllEnabledFeeds(): SyncResult = withContext(Dispatchers.IO) {
+        val settings = settingsRepository.getCurrentSettings()
+        val enabledFeeds = settings.feeds.filter { it.enabled }
+        val disabledFeeds = settings.feeds.filterNot { it.enabled }
+
+        // Clean out data from disabled feeds so local DB reflects active subscriptions
+        disabledFeeds.forEach { phoneEntryDao.deleteByFeedId(it.id) }
+
+        if (enabledFeeds.isEmpty()) {
+            val msg = "尚未啟用任何公開資料來源"
             settingsRepository.updateLastSyncResult(System.currentTimeMillis(), msg)
             return@withContext SyncResult(false, 0, msg)
         }
 
-        try {
+        var succeeded = 0
+        var failed = 0
+        var totalImported = 0
+
+        for (feed in enabledFeeds) {
+            val result = syncFeedInternal(feed)
+            if (result.success) {
+                succeeded++
+                totalImported += result.importedCount
+            } else {
+                failed++
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val summary = when {
+            failed == 0 -> "全部成功（$succeeded 個來源，共 $totalImported 筆）"
+            succeeded > 0 -> "部分成功（$succeeded 成功／$failed 失敗，共更新 $totalImported 筆）"
+            else -> "同步失敗（$failed 個來源皆無法下載，請檢查網路連線）"
+        }
+        settingsRepository.updateLastSyncResult(now, summary)
+        SyncResult(succeeded > 0, totalImported, summary)
+    }
+
+    private suspend fun syncFeedInternal(feed: DataFeedSource): SyncResult {
+        val url = feed.url.trim()
+        val now = System.currentTimeMillis()
+        if (url.isEmpty()) {
+            val msg = "URL 為空"
+            settingsRepository.updateFeedSyncStatus(feed.id, now, 0, false, msg)
+            return SyncResult(false, 0, msg)
+        }
+
+        return try {
             val request = Request.Builder()
                 .url(url)
                 .get()
                 .header("Accept", "application/json, text/csv, text/plain")
+                .header("User-Agent", "RingCheck-Android/1.1")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    val msg = "下載失敗（HTTP ${response.code}）"
-                    settingsRepository.updateLastSyncResult(System.currentTimeMillis(), msg)
-                    return@withContext SyncResult(false, 0, msg)
+                    val msg = "HTTP ${response.code}"
+                    settingsRepository.updateFeedSyncStatus(feed.id, now, 0, false, msg)
+                    return SyncResult(false, 0, msg)
                 }
 
                 val body = response.body?.string().orEmpty()
-                val parsed = FeedParser.parseAuto(body, DataSourceType.OPEN_DATA)
+                val parsed = FeedParser.parseAuto(
+                    content = body,
+                    defaultSource = DataSourceType.OPEN_DATA,
+                    feedId = feed.id,
+                    priority = feed.priority,
+                    defaultCategory = CallerCategory.fromString(feed.defaultCategory)
+                )
+
                 if (parsed.isEmpty()) {
-                    val msg = "來源回應無可解析的電話號碼資料"
-                    settingsRepository.updateLastSyncResult(System.currentTimeMillis(), msg)
-                    return@withContext SyncResult(false, 0, msg)
+                    val msg = "無可解析的號碼資料"
+                    settingsRepository.updateFeedSyncStatus(feed.id, now, 0, false, msg)
+                    return SyncResult(false, 0, msg)
                 }
 
-                // Preserve user custom tags by only replacing OPEN_DATA or upserting non-user entries
-                val existingUserNumbers = phoneEntryDao.getAll()
-                    .filter { it.source == DataSourceType.USER_TAG.name }
-                    .map { it.normalizedNumber }
-                    .toSet()
+                // Atomically replace only this feed's entries (never touches user tags or other feeds)
+                phoneEntryDao.replaceFeedEntries(feed.id, parsed)
 
-                val toInsert = parsed.filter { it.normalizedNumber !in existingUserNumbers }
-                phoneEntryDao.upsertAll(toInsert)
-
-                val msg = "同步成功：已更新 ${toInsert.size} 筆公開資料"
-                settingsRepository.updateLastSyncResult(System.currentTimeMillis(), msg)
-                SyncResult(true, toInsert.size, msg)
+                val msg = "已更新 ${parsed.size} 筆"
+                settingsRepository.updateFeedSyncStatus(feed.id, now, parsed.size, true, msg)
+                SyncResult(true, parsed.size, msg)
             }
         } catch (e: Exception) {
-            val msg = "同步錯誤：${e.localizedMessage ?: e.javaClass.simpleName}"
-            settingsRepository.updateLastSyncResult(System.currentTimeMillis(), msg)
+            val msg = "連線失敗（${e.javaClass.simpleName}）"
+            settingsRepository.updateFeedSyncStatus(feed.id, now, 0, false, msg)
             SyncResult(false, 0, msg)
         }
     }
 
-    fun schedulePeriodicSync(enabled: Boolean, intervalHours: Int) {
+    fun schedulePeriodicSync(enabled: Boolean, intervalHours: Int, wifiOnly: Boolean) {
         val workManager = WorkManager.getInstance(context)
         if (!enabled) {
             workManager.cancelUniqueWork(WORK_NAME)
             return
         }
 
+        val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(networkType)
             .build()
 
         val request = PeriodicWorkRequestBuilder<SyncWorker>(
@@ -127,7 +184,7 @@ class SyncWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? RingCheckApplication ?: return Result.failure()
-        val syncResult = app.container.dataSyncManager.syncFromConfiguredFeed()
+        val syncResult = app.container.dataSyncManager.syncAllEnabledFeeds()
         return if (syncResult.success) Result.success() else Result.retry()
     }
 }

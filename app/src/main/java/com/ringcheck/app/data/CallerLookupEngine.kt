@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 /**
- * Orchestrates fast (<50ms) local database + heuristic identification,
+ * Orchestrates fast (<5ms indexed) local database + heuristic identification,
  * followed by optional parallel online API lookup with automatic caching.
  */
 class CallerLookupEngine(
@@ -19,9 +19,6 @@ class CallerLookupEngine(
     private val onlineLookup: OnlineNumberLookup
 ) {
 
-    /**
-     * Performs immediate local DB + heuristic classification without network calls.
-     */
     suspend fun lookupLocalImmediate(
         rawNumber: String?,
         settings: AppSettings,
@@ -54,8 +51,8 @@ class CallerLookupEngine(
             val dbRisk = RiskLevel.fromString(dbMatch.riskLevel)
             val dbSource = DataSourceType.fromString(dbMatch.source)
 
-            // Even if a known bank/gov number matches, if it arrived via a spoofed "+886"
-            // international prefix, escalate the warning so spoofed official numbers are flagged!
+            // Even if a known bank/gov/medical number matches, if it arrived via a spoofed "+886"
+            // international prefix, escalate to HIGH risk impersonation warning!
             if (settings.warnSuspiciousForeign && analysis.isSpoofedTaiwanFormat && dbRisk == RiskLevel.SAFE) {
                 return LookupResult(
                     rawNumber = analysis.rawNumber,
@@ -93,7 +90,6 @@ class CallerLookupEngine(
             )
         }
 
-        // No DB hit: apply heuristic analysis
         val willCheckOnline = shouldQueryOnline(analysis.isHidden, settings)
         if (settings.warnSuspiciousForeign && (analysis.isSpoofedTaiwanFormat || analysis.isInternational)) {
             val risk = if (analysis.isSpoofedTaiwanFormat) RiskLevel.HIGH else RiskLevel.CAUTION
@@ -130,11 +126,6 @@ class CallerLookupEngine(
         )
     }
 
-    /**
-     * Emits the immediate local result first (<50ms), then asynchronously queries the
-     * configured online API (if enabled and local DB did not already match) and emits
-     * the updated result while caching positive hits in Room.
-     */
     fun lookupFlow(
         rawNumber: String?,
         settings: AppSettings,
@@ -155,15 +146,16 @@ class CallerLookupEngine(
         )
 
         if (onlineResponse != null) {
-            // Cache into local Room DB
             phoneEntryDao.upsert(
                 PhoneEntryEntity(
                     normalizedNumber = localResult.normalizedNumber,
+                    feedId = PhoneEntryEntity.FEED_ONLINE_CACHE,
                     rawNumber = localResult.rawNumber,
                     label = onlineResponse.label,
                     category = onlineResponse.category.name,
                     riskLevel = onlineResponse.riskLevel.name,
                     source = DataSourceType.ONLINE_CACHE.name,
+                    priority = PhoneEntryEntity.PRIORITY_ONLINE_CACHE,
                     note = onlineResponse.note,
                     reportCount = onlineResponse.reportCount,
                     updatedAt = System.currentTimeMillis()

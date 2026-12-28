@@ -17,6 +17,21 @@ class PhoneNumberAnalyzerTest {
     }
 
     @Test
+    fun detectTaiwanNccMobileCarriers() {
+        val cht = PhoneNumberAnalyzer.analyze("0912-345-678")
+        assertEquals("中華電信", PhoneNumberAnalyzer.detectTaiwanMobileCarrier(cht.normalizedNumber))
+        assertTrue(cht.regionLabel.contains("中華電信"))
+
+        val twm = PhoneNumberAnalyzer.analyze("0920-111-222")
+        assertEquals("台灣大哥大", PhoneNumberAnalyzer.detectTaiwanMobileCarrier(twm.normalizedNumber))
+        assertTrue(twm.regionLabel.contains("台灣大哥大"))
+
+        val fet = PhoneNumberAnalyzer.analyze("0916-888-999")
+        assertEquals("遠傳電信", PhoneNumberAnalyzer.detectTaiwanMobileCarrier(fet.normalizedNumber))
+        assertTrue(fet.regionLabel.contains("遠傳電信"))
+    }
+
+    @Test
     fun detectTaiwanAreaCodesAndTypes() {
         val taipei = PhoneNumberAnalyzer.analyze("02-2345-6789")
         assertEquals("0223456789", taipei.normalizedNumber)

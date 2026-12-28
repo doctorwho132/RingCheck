@@ -1,0 +1,9 @@
+{
+  "updatedAtUtc": "2026-12-28T06:50:42Z",
+  "datasets": {
+    "banks.json": 4387,
+    "gov-public.json": 1590,
+    "medical.json": 33738,
+    "community-spam.json": 13
+  }
+}

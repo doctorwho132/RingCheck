@@ -9,9 +9,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.ringcheck.app.data.db.PhoneEntryEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "ringcheck_settings")
 
@@ -21,23 +23,18 @@ data class AppSettings(
     val warnHiddenNumber: Boolean = true,
     val warnSuspiciousForeign: Boolean = true,
     val fallbackNotification: Boolean = true,
-    val syncFeedUrl: String = DEFAULT_SYNC_FEED_URL,
+    val feeds: List<DataFeedSource> = DataFeedSource.defaultBuiltInFeeds(),
     val autoSyncEnabled: Boolean = true,
+    val syncWifiOnly: Boolean = false,
     val syncIntervalHours: Int = 24,
     val lastSyncTime: Long = 0L,
-    val lastSyncStatus: String = "尚未同步（目前使用內建基礎資料庫）",
+    val lastSyncStatus: String = "尚未同步（目前使用內建官方基礎資料庫）",
     val onlineApiEnabled: Boolean = false,
     val onlineApiUrlTemplate: String = "",
     val onlineApiHeaderName: String = "",
     val onlineApiHeaderValue: String = "",
     val onlineApiTimeoutMs: Long = 2000L
-) {
-    companion object {
-        // Default Taiwan 165 open data feed placeholder (can be replaced with any JSON/CSV feed URL)
-        const val DEFAULT_SYNC_FEED_URL =
-            "https://od.moi.gov.tw/api/v1/rest/datastore/A01010000C-001277-053"
-    }
-}
+)
 
 class SettingsRepository(private val context: Context) {
 
@@ -47,8 +44,10 @@ class SettingsRepository(private val context: Context) {
         val WARN_HIDDEN_NUMBER = booleanPreferencesKey("warn_hidden_number")
         val WARN_SUSPICIOUS_FOREIGN = booleanPreferencesKey("warn_suspicious_foreign")
         val FALLBACK_NOTIFICATION = booleanPreferencesKey("fallback_notification")
-        val SYNC_FEED_URL = stringPreferencesKey("sync_feed_url")
+        val LEGACY_SYNC_FEED_URL = stringPreferencesKey("sync_feed_url")
+        val FEEDS_JSON = stringPreferencesKey("feeds_json_v2")
         val AUTO_SYNC_ENABLED = booleanPreferencesKey("auto_sync_enabled")
+        val SYNC_WIFI_ONLY = booleanPreferencesKey("sync_wifi_only")
         val SYNC_INTERVAL_HOURS = intPreferencesKey("sync_interval_hours")
         val LAST_SYNC_TIME = longPreferencesKey("last_sync_time")
         val LAST_SYNC_STATUS = stringPreferencesKey("last_sync_status")
@@ -60,17 +59,19 @@ class SettingsRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        val feeds = resolveFeeds(prefs)
         AppSettings(
             detectionEnabled = prefs[Keys.DETECTION_ENABLED] ?: true,
             skipContacts = prefs[Keys.SKIP_CONTACTS] ?: true,
             warnHiddenNumber = prefs[Keys.WARN_HIDDEN_NUMBER] ?: true,
             warnSuspiciousForeign = prefs[Keys.WARN_SUSPICIOUS_FOREIGN] ?: true,
             fallbackNotification = prefs[Keys.FALLBACK_NOTIFICATION] ?: true,
-            syncFeedUrl = prefs[Keys.SYNC_FEED_URL] ?: AppSettings.DEFAULT_SYNC_FEED_URL,
+            feeds = feeds,
             autoSyncEnabled = prefs[Keys.AUTO_SYNC_ENABLED] ?: true,
+            syncWifiOnly = prefs[Keys.SYNC_WIFI_ONLY] ?: false,
             syncIntervalHours = prefs[Keys.SYNC_INTERVAL_HOURS] ?: 24,
             lastSyncTime = prefs[Keys.LAST_SYNC_TIME] ?: 0L,
-            lastSyncStatus = prefs[Keys.LAST_SYNC_STATUS] ?: "尚未同步（目前使用內建基礎資料庫）",
+            lastSyncStatus = prefs[Keys.LAST_SYNC_STATUS] ?: "尚未同步（目前使用內建官方基礎資料庫）",
             onlineApiEnabled = prefs[Keys.ONLINE_API_ENABLED] ?: false,
             onlineApiUrlTemplate = prefs[Keys.ONLINE_API_URL_TEMPLATE] ?: "",
             onlineApiHeaderName = prefs[Keys.ONLINE_API_HEADER_NAME] ?: "",
@@ -79,7 +80,45 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
+    /**
+     * Resolves configured feeds, automatically migrating v1.0 installs away from the
+     * defunct od.moi.gov.tw default URL while preserving any custom user-entered URL.
+     */
+    private fun resolveFeeds(prefs: Preferences): List<DataFeedSource> {
+        val saved = DataFeedSource.decodeList(prefs[Keys.FEEDS_JSON])
+        if (saved != null) {
+            return saved
+        }
+        val defaults = DataFeedSource.defaultBuiltInFeeds().toMutableList()
+        val legacyUrl = prefs[Keys.LEGACY_SYNC_FEED_URL]?.trim().orEmpty()
+        if (legacyUrl.isNotEmpty() && !legacyUrl.contains("od.moi.gov.tw", ignoreCase = true)) {
+            defaults.add(
+                DataFeedSource(
+                    id = "custom-migrated",
+                    name = "已保留的自訂來源",
+                    description = "從舊版設定自動匯入的自訂 URL",
+                    url = legacyUrl,
+                    enabled = true,
+                    priority = PhoneEntryEntity.PRIORITY_CUSTOM_FEED,
+                    defaultCategory = "SCAM",
+                    isBuiltIn = false
+                )
+            )
+        }
+        return defaults
+    }
+
     suspend fun getCurrentSettings(): AppSettings = settingsFlow.first()
+
+    suspend fun migrateLegacyFeedsIfNeeded() {
+        context.dataStore.edit { prefs ->
+            if (prefs[Keys.FEEDS_JSON].isNullOrBlank()) {
+                val resolved = resolveFeeds(prefs)
+                prefs[Keys.FEEDS_JSON] = DataFeedSource.encodeList(resolved)
+                prefs.remove(Keys.LEGACY_SYNC_FEED_URL)
+            }
+        }
+    }
 
     suspend fun setDetectionEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.DETECTION_ENABLED] = enabled }
@@ -101,11 +140,77 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.FALLBACK_NOTIFICATION] = enabled }
     }
 
-    suspend fun updateSyncConfig(url: String, autoSync: Boolean, intervalHours: Int) {
+    suspend fun updateSyncSchedule(autoSync: Boolean, wifiOnly: Boolean, intervalHours: Int) {
         context.dataStore.edit {
-            it[Keys.SYNC_FEED_URL] = url.trim()
             it[Keys.AUTO_SYNC_ENABLED] = autoSync
+            it[Keys.SYNC_WIFI_ONLY] = wifiOnly
             it[Keys.SYNC_INTERVAL_HOURS] = intervalHours.coerceIn(6, 168)
+        }
+    }
+
+    suspend fun setFeedEnabled(feedId: String, enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            val updated = resolveFeeds(prefs).map { feed ->
+                if (feed.id == feedId) feed.copy(enabled = enabled) else feed
+            }
+            prefs[Keys.FEEDS_JSON] = DataFeedSource.encodeList(updated)
+        }
+    }
+
+    suspend fun addCustomFeed(name: String, url: String, isSpamPriority: Boolean) {
+        val cleanName = name.trim().ifEmpty { "自訂資料來源" }
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val list = resolveFeeds(prefs).toMutableList()
+            list.add(
+                DataFeedSource(
+                    id = "custom-${UUID.randomUUID().toString().take(8)}",
+                    name = cleanName,
+                    description = "使用者自訂 JSON／CSV 清單",
+                    url = cleanUrl,
+                    enabled = true,
+                    priority = if (isSpamPriority) {
+                        PhoneEntryEntity.PRIORITY_SPAM_FEED
+                    } else {
+                        PhoneEntryEntity.PRIORITY_CUSTOM_FEED
+                    },
+                    defaultCategory = if (isSpamPriority) "SCAM" else "BUSINESS",
+                    isBuiltIn = false
+                )
+            )
+            prefs[Keys.FEEDS_JSON] = DataFeedSource.encodeList(list)
+        }
+    }
+
+    suspend fun removeCustomFeed(feedId: String) {
+        context.dataStore.edit { prefs ->
+            val updated = resolveFeeds(prefs).filterNot { it.id == feedId && !it.isBuiltIn }
+            prefs[Keys.FEEDS_JSON] = DataFeedSource.encodeList(updated)
+        }
+    }
+
+    suspend fun updateFeedSyncStatus(
+        feedId: String,
+        timestamp: Long,
+        count: Int,
+        success: Boolean,
+        message: String
+    ) {
+        context.dataStore.edit { prefs ->
+            val updated = resolveFeeds(prefs).map { feed ->
+                if (feed.id == feedId) {
+                    feed.copy(
+                        lastSyncTime = timestamp,
+                        lastSyncCount = if (success) count else feed.lastSyncCount,
+                        lastSyncSuccess = success,
+                        lastSyncMessage = message
+                    )
+                } else {
+                    feed
+                }
+            }
+            prefs[Keys.FEEDS_JSON] = DataFeedSource.encodeList(updated)
         }
     }
 

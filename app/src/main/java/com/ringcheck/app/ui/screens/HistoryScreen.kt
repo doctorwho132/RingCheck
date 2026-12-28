@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -117,7 +116,7 @@ fun HistoryScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "尚無符合條件的檢測紀錄\n可至「首頁」使用模擬來電測試，或等待真實來電自動記錄。",
+                    text = "尚無符合條件的檢測紀錄\n當有陌生來電時，響查會自動記錄辨識結果並顯示於此。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -145,17 +144,7 @@ fun HistoryScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RiskBadge(riskLevel = risk)
-                                    if (log.isSimulated) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "模擬",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
+                                RiskBadge(riskLevel = risk)
                                 Text(
                                     text = formatTimestamp(log.timestamp),
                                     style = MaterialTheme.typography.labelSmall,

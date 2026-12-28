@@ -1,8 +1,9 @@
 package com.ringcheck.app.domain
 
 /**
- * Analyzes and normalizes incoming phone numbers with Taiwan-specific area code,
- * carrier type, international prefix, and spoofed "+886" heuristic detection.
+ * Analyzes and normalizes incoming phone numbers with Taiwan-specific area codes,
+ * NCC mobile carrier prefix attribution, international prefixes, and spoofed "+886"
+ * heuristic detection.
  */
 object PhoneNumberAnalyzer {
 
@@ -19,6 +20,37 @@ object PhoneNumberAnalyzer {
         "06" to "台灣市話（台南／澎湖）",
         "07" to "台灣市話（高雄）",
         "08" to "台灣市話（屏東）"
+    )
+
+    /**
+     * Original NCC Taiwan mobile prefix allocation map (note: subscribers may port numbers
+     * via MNP across carriers, so displayed as "原核配：<業者>").
+     * After Taiwan's 2023 telecom mergers, Taiwan Star merged into Taiwan Mobile and
+     * Asia Pacific Telecom merged into FarEasTone.
+     */
+    private val taiwanMobilePrefixes = mapOf(
+        // 中華電信 Chunghwa Telecom
+        "0910" to "中華電信", "0911" to "中華電信", "0912" to "中華電信", "0919" to "中華電信",
+        "0921" to "中華電信", "0928" to "中華電信", "0932" to "中華電信", "0933" to "中華電信",
+        "0934" to "中華電信", "0937" to "中華電信", "0963" to "中華電信", "0965" to "中華電信",
+        "0972" to "中華電信", "0975" to "中華電信", "0978" to "中華電信", "0988" to "中華電信",
+        "0905" to "中華電信",
+        // 台灣大哥大 Taiwan Mobile (incl. merged 台灣之星)
+        "0914" to "台灣大哥大", "0918" to "台灣大哥大", "0920" to "台灣大哥大", "0922" to "台灣大哥大",
+        "0923" to "台灣大哥大", "0924" to "台灣大哥大", "0929" to "台灣大哥大", "0931" to "台灣大哥大",
+        "0935" to "台灣大哥大", "0939" to "台灣大哥大", "0952" to "台灣大哥大", "0953" to "台灣大哥大",
+        "0956" to "台灣大哥大", "0958" to "台灣大哥大", "0960" to "台灣大哥大", "0961" to "台灣大哥大",
+        "0970" to "台灣大哥大", "0971" to "台灣大哥大", "0979" to "台灣大哥大", "0983" to "台灣大哥大",
+        "0987" to "台灣大哥大", "0908" to "台灣大哥大（原台灣之星）", "0909" to "台灣大哥大",
+        "0986" to "台灣大哥大（原台灣之星）", "0989" to "台灣大哥大（原台灣之星）",
+        // 遠傳電信 FarEasTone (incl. merged 亞太電信)
+        "0913" to "遠傳電信", "0915" to "遠傳電信", "0916" to "遠傳電信", "0917" to "遠傳電信",
+        "0925" to "遠傳電信", "0926" to "遠傳電信", "0927" to "遠傳電信", "0930" to "遠傳電信",
+        "0936" to "遠傳電信", "0938" to "遠傳電信", "0954" to "遠傳電信", "0955" to "遠傳電信",
+        "0966" to "遠傳電信", "0968" to "遠傳電信（原亞太）", "0973" to "遠傳電信",
+        "0976" to "遠傳電信", "0977" to "遠傳電信（原亞太）", "0980" to "遠傳電信（原亞太）",
+        "0981" to "遠傳電信", "0982" to "遠傳電信（原亞太）", "0985" to "遠傳電信（原亞太）",
+        "0903" to "遠傳電信", "0906" to "遠傳電信（原亞太）", "0907" to "遠傳電信"
     )
 
     private val countryCodes = linkedMapOf(
@@ -51,9 +83,6 @@ object PhoneNumberAnalyzer {
         return lower in setOf("unknown", "private", "restricted", "anonymous", "payphone", "-1", "-2", "-3")
     }
 
-    /**
-     * Strips formatting characters while preserving a single leading '+'.
-     */
     fun cleanRaw(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
@@ -63,16 +92,10 @@ object PhoneNumberAnalyzer {
         return if (hasLeadingPlus) "+$digits" else digits
     }
 
-    /**
-     * Normalizes a number into a canonical local Taiwan format when possible
-     * (e.g. "+886912345678" -> "0912345678", "+886223456789" -> "0223456789"),
-     * keeping international numbers prefixed with '+'.
-     */
     fun normalize(raw: String): String {
         val cleaned = cleanRaw(raw)
         if (cleaned.isEmpty()) return ""
 
-        // Handle international dialing prefix 002 / 009 from Taiwan
         val normalizedPlus = when {
             cleaned.startsWith("+") -> cleaned
             cleaned.startsWith("002") && cleaned.length > 6 -> "+${cleaned.drop(3)}"
@@ -85,7 +108,7 @@ object PhoneNumberAnalyzer {
             val rest = normalizedPlus.drop(4)
             return when {
                 rest.isEmpty() -> normalizedPlus
-                rest.startsWith("0") -> rest // e.g. +88609... -> 09...
+                rest.startsWith("0") -> rest
                 rest.startsWith("9") && rest.length == 9 -> "0$rest"
                 rest.length in 7..9 && !rest.startsWith("1") -> "0$rest"
                 else -> rest
@@ -94,10 +117,6 @@ object PhoneNumberAnalyzer {
         return normalizedPlus
     }
 
-    /**
-     * Returns all candidate lookup keys (exact cleaned, canonical normalized, E.164 Taiwan variant)
-     * so records stored in either local or +886 format match reliably.
-     */
     fun buildLookupKeys(raw: String): List<String> {
         val cleaned = cleanRaw(raw)
         val normalized = normalize(raw)
@@ -108,6 +127,11 @@ object PhoneNumberAnalyzer {
             keys.add("+886${normalized.drop(1)}")
         }
         return keys.toList()
+    }
+
+    fun detectTaiwanMobileCarrier(normalized: String): String? {
+        if (!normalized.startsWith("09") || normalized.length != 10) return null
+        return taiwanMobilePrefixes[normalized.substring(0, 4)]
     }
 
     fun analyze(rawNumber: String?, isRestrictedPresentation: Boolean = false): NumberAnalysis {
@@ -130,9 +154,6 @@ object PhoneNumberAnalyzer {
         val lookupKeys = buildLookupKeys(raw)
         val display = formatForDisplay(cleaned, normalized)
 
-        // Check Taiwan spoofed "+886" patterns (165 anti-fraud guideline):
-        // 1. "+8860..." (domestic leading 0 shouldn't appear after +886)
-        // 2. "+886" followed by landline or short official number (e.g. +8862..., +886165)
         val isPlus886 = cleaned.startsWith("+886") || cleaned.startsWith("002886") || cleaned.startsWith("009886")
         val after886 = when {
             cleaned.startsWith("+886") -> cleaned.drop(4)
@@ -144,7 +165,7 @@ object PhoneNumberAnalyzer {
             val isSpoofedZero = after886.startsWith("0")
             val isSpoofedLandlineOrShort = !after886.startsWith("9") && after886.isNotEmpty()
             if (isSpoofedZero || isSpoofedLandlineOrShort) {
-                val region = detectTaiwanLocalRegion(normalized)
+                val region = detectTaiwanRegionAndType(normalized).first
                 return NumberAnalysis(
                     rawNumber = raw,
                     normalizedNumber = normalized,
@@ -157,13 +178,14 @@ object PhoneNumberAnalyzer {
                     heuristicWarning = "偵測到異常 +886 境外來電格式（常見於假冒公家機關、銀行或網購客服詐騙），請務必提高警覺"
                 )
             }
-            // +8869xxxxxxxx mobile roaming / gateway
+            val carrier = detectTaiwanMobileCarrier(normalized)
+            val carrierSuffix = if (carrier != null) "・原核配 $carrier" else ""
             return NumberAnalysis(
                 rawNumber = raw,
                 normalizedNumber = normalized,
                 displayNumber = display,
                 lookupKeys = lookupKeys,
-                regionLabel = "台灣行動門號（經 +886 國際格式）",
+                regionLabel = "台灣行動門號（+886$carrierSuffix）",
                 numberTypeLabel = "台灣行動電話（+886）",
                 isInternational = true,
                 isSpoofedTaiwanFormat = false,
@@ -171,7 +193,6 @@ object PhoneNumberAnalyzer {
             )
         }
 
-        // Check non-Taiwan international numbers (+XX or 002/009)
         val intlDigits = when {
             cleaned.startsWith("+") -> cleaned.drop(1)
             cleaned.startsWith("002") && cleaned.length > 6 -> cleaned.drop(3)
@@ -194,7 +215,6 @@ object PhoneNumberAnalyzer {
             )
         }
 
-        // Domestic Taiwan analysis
         val (region, type) = detectTaiwanRegionAndType(normalized)
         return NumberAnalysis(
             rawNumber = raw,
@@ -207,14 +227,16 @@ object PhoneNumberAnalyzer {
         )
     }
 
-    private fun detectTaiwanLocalRegion(normalized: String): String {
-        return detectTaiwanRegionAndType(normalized).first
-    }
-
     private fun detectTaiwanRegionAndType(normalized: String): Pair<String, String> {
         return when {
-            normalized.startsWith("09") && normalized.length == 10 ->
-                "台灣行動電話" to "行動門號"
+            normalized.startsWith("09") && normalized.length == 10 -> {
+                val carrier = detectTaiwanMobileCarrier(normalized)
+                if (carrier != null) {
+                    "台灣行動電話（原核配：$carrier，可能攜碼）" to "行動門號"
+                } else {
+                    "台灣行動電話" to "行動門號"
+                }
+            }
             normalized.startsWith("0800") || normalized.startsWith("0809") ->
                 "台灣免付費專線" to "企業／客服免付費電話"
             normalized.startsWith("070") ->

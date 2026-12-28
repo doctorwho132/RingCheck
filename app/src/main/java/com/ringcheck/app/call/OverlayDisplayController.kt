@@ -19,9 +19,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.ringcheck.app.domain.LookupResult
 import com.ringcheck.app.domain.RiskLevel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 
 /**
@@ -37,18 +34,15 @@ class OverlayDisplayController(private val context: Context) {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var refs: OverlayViewRefs? = null
 
-    private val _isShowing = MutableStateFlow(false)
-    val isShowing: StateFlow<Boolean> = _isShowing.asStateFlow()
-
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
 
-    fun showOrUpdate(result: LookupResult, isSimulated: Boolean = false) {
+    fun showOrUpdate(result: LookupResult) {
         if (!canDrawOverlays()) return
         mainHandler.post {
             if (overlayView == null) {
-                createAndAttachOverlay(result, isSimulated)
+                createAndAttachOverlay(result)
             } else {
-                bindOverlay(result, isSimulated)
+                bindOverlay(result)
             }
         }
     }
@@ -68,11 +62,10 @@ class OverlayDisplayController(private val context: Context) {
             overlayView = null
             layoutParams = null
             refs = null
-            _isShowing.value = false
         }
     }
 
-    private fun createAndAttachOverlay(result: LookupResult, isSimulated: Boolean) {
+    private fun createAndAttachOverlay(result: LookupResult) {
         val density = context.resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
 
@@ -98,7 +91,6 @@ class OverlayDisplayController(private val context: Context) {
             setPadding(dp(16), dp(12), dp(16), dp(14))
         }
 
-        // Top row: risk badge + simulated tag + close button
         val topRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -111,6 +103,7 @@ class OverlayDisplayController(private val context: Context) {
         }
 
         val brandTag = TextView(context).apply {
+            text = "響查 RingCheck"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(dp(8), 0, dp(8), 0)
@@ -192,7 +185,6 @@ class OverlayDisplayController(private val context: Context) {
             y = dp(76)
         }
 
-        // Enable smooth vertical dragging so user can reposition card if desired
         var initialY = 0
         var initialTouchY = 0f
         var dragging = false
@@ -223,7 +215,6 @@ class OverlayDisplayController(private val context: Context) {
             card = card,
             accentBar = accentBar,
             badgeView = badgeView,
-            brandTag = brandTag,
             labelView = labelView,
             numberRegionView = numberRegionView,
             detailView = detailView,
@@ -232,20 +223,18 @@ class OverlayDisplayController(private val context: Context) {
         overlayView = root
         layoutParams = params
 
-        bindOverlay(result, isSimulated)
+        bindOverlay(result)
 
         try {
             windowManager.addView(root, params)
-            _isShowing.value = true
         } catch (_: Exception) {
             overlayView = null
             layoutParams = null
             refs = null
-            _isShowing.value = false
         }
     }
 
-    private fun bindOverlay(result: LookupResult, isSimulated: Boolean) {
+    private fun bindOverlay(result: LookupResult) {
         val r = refs ?: return
         val density = context.resources.displayMetrics.density
         fun dpF(value: Int): Float = value * density
@@ -299,7 +288,6 @@ class OverlayDisplayController(private val context: Context) {
             setColor(badgeBg)
         }
 
-        r.brandTag.text = if (isSimulated) "響查・模擬測試" else "響查 RingCheck"
         r.labelView.text = result.label
 
         r.numberRegionView.text = buildString {
@@ -333,7 +321,6 @@ class OverlayDisplayController(private val context: Context) {
         val card: LinearLayout,
         val accentBar: View,
         val badgeView: TextView,
-        val brandTag: TextView,
         val labelView: TextView,
         val numberRegionView: TextView,
         val detailView: TextView,

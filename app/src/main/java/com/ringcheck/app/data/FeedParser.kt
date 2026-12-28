@@ -9,27 +9,33 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Parses JSON and CSV phone lists from public open-data feeds (e.g. Taiwan 165 / MOI open data)
- * as well as user import/export files.
+ * Parses both compact RingCheck JSON (`p`, `l`, `c`, `r`, `n`) and standard JSON/CSV
+ * open-data feeds as well as user import/export files.
  */
 object FeedParser {
 
     fun parseAuto(
         content: String,
-        defaultSource: DataSourceType = DataSourceType.OPEN_DATA
+        defaultSource: DataSourceType = DataSourceType.OPEN_DATA,
+        feedId: String = PhoneEntryEntity.FEED_USER,
+        priority: Int = PhoneEntryEntity.PRIORITY_CUSTOM_FEED,
+        defaultCategory: CallerCategory? = null
     ): List<PhoneEntryEntity> {
         val trimmed = content.trim().removePrefix("\uFEFF")
         if (trimmed.isEmpty()) return emptyList()
         return if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-            parseJson(trimmed, defaultSource)
+            parseJson(trimmed, defaultSource, feedId, priority, defaultCategory)
         } else {
-            parseCsv(trimmed, defaultSource)
+            parseCsv(trimmed, defaultSource, feedId, priority, defaultCategory)
         }
     }
 
     fun parseJson(
         jsonText: String,
-        defaultSource: DataSourceType = DataSourceType.OPEN_DATA
+        defaultSource: DataSourceType = DataSourceType.OPEN_DATA,
+        feedId: String = PhoneEntryEntity.FEED_USER,
+        priority: Int = PhoneEntryEntity.PRIORITY_CUSTOM_FEED,
+        defaultCategory: CallerCategory? = null
     ): List<PhoneEntryEntity> {
         val trimmed = jsonText.trim().removePrefix("\uFEFF")
         val array: JSONArray = when {
@@ -48,7 +54,7 @@ object FeedParser {
             val item = array.opt(i)
             when (item) {
                 is JSONObject -> {
-                    val entity = parseJsonObject(item, defaultSource, now)
+                    val entity = parseJsonObject(item, defaultSource, feedId, priority, defaultCategory, now)
                     if (entity != null) {
                         results[entity.normalizedNumber] = entity
                     }
@@ -56,13 +62,16 @@ object FeedParser {
                 is String -> {
                     val normalized = PhoneNumberAnalyzer.normalize(item)
                     if (normalized.length >= 3) {
+                        val cat = defaultCategory ?: CallerCategory.SCAM
                         results[normalized] = PhoneEntryEntity(
                             normalizedNumber = normalized,
+                            feedId = feedId,
                             rawNumber = item.trim(),
-                            label = "公開通報高風險號碼",
-                            category = CallerCategory.SCAM.name,
-                            riskLevel = RiskLevel.HIGH.name,
+                            label = "公開通報號碼",
+                            category = cat.name,
+                            riskLevel = cat.defaultRisk.name,
                             source = defaultSource.name,
+                            priority = priority,
                             note = "",
                             reportCount = 1,
                             updatedAt = now
@@ -75,7 +84,6 @@ object FeedParser {
     }
 
     private fun extractRecordsArray(root: JSONObject): JSONArray? {
-        // Handle MOI / data.gov.tw nested schema: { result: { records: [...] } }
         val resultObj = root.optJSONObject("result")
         if (resultObj != null) {
             resultObj.optJSONArray("records")?.let { return it }
@@ -90,11 +98,14 @@ object FeedParser {
     private fun parseJsonObject(
         obj: JSONObject,
         defaultSource: DataSourceType,
+        feedId: String,
+        priority: Int,
+        defaultCategory: CallerCategory?,
         now: Long
     ): PhoneEntryEntity? {
         val rawPhone = firstNonBlank(
             obj,
-            "phone", "number", "phoneNumber", "phone_number", "tel", "normalizedNumber", "rawNumber",
+            "p", "phone", "number", "phoneNumber", "phone_number", "tel", "normalizedNumber", "rawNumber",
             "電話", "電話號碼", "詐騙電話", "通報電話", "號碼"
         ) ?: return null
 
@@ -103,34 +114,36 @@ object FeedParser {
 
         val label = firstNonBlank(
             obj,
-            "label", "name", "title", "tag", "description", "callerName",
-            "名稱", "標籤", "商家名稱", "類別", "詐騙類型", "說明"
-        ) ?: "公開通報可疑號碼"
+            "l", "label", "name", "title", "tag", "description", "callerName",
+            "機構名稱", "醫事機構名稱", "局名", "名稱", "標籤", "商家名稱", "類別", "詐騙類型", "說明"
+        ) ?: "公開登錄號碼"
 
-        val categoryStr = firstNonBlank(obj, "category", "type", "分類", "類型")
-        val category = if (categoryStr != null) {
-            CallerCategory.fromString(categoryStr)
-        } else {
-            inferCategoryFromLabel(label)
+        val categoryStr = firstNonBlank(obj, "c", "category", "type", "分類", "類型")
+        val category = when {
+            categoryStr != null -> CallerCategory.fromString(categoryStr)
+            defaultCategory != null -> defaultCategory
+            else -> inferCategoryFromLabel(label)
         }
 
-        val riskStr = firstNonBlank(obj, "riskLevel", "risk", "level", "風險", "風險等級")
+        val riskStr = firstNonBlank(obj, "r", "riskLevel", "risk", "level", "風險", "風險等級")
         val risk = if (riskStr != null) {
             RiskLevel.fromString(riskStr)
         } else {
             if (category == CallerCategory.UNKNOWN) RiskLevel.HIGH else category.defaultRisk
         }
 
-        val note = firstNonBlank(obj, "note", "detail", "remark", "reason", "備註", "內容", "通報時間") ?: ""
+        val note = firstNonBlank(obj, "n", "note", "detail", "remark", "reason", "地址", "機構地址", "備註", "內容") ?: ""
         val reports = obj.optInt("reportCount", obj.optInt("reports", obj.optInt("count", 1))).coerceAtLeast(1)
 
         return PhoneEntryEntity(
             normalizedNumber = normalized,
+            feedId = feedId,
             rawNumber = rawPhone.trim(),
             label = label.trim(),
             category = category.name,
             riskLevel = risk.name,
             source = defaultSource.name,
+            priority = priority,
             note = note.trim(),
             reportCount = reports,
             updatedAt = now
@@ -139,7 +152,10 @@ object FeedParser {
 
     fun parseCsv(
         csvText: String,
-        defaultSource: DataSourceType = DataSourceType.OPEN_DATA
+        defaultSource: DataSourceType = DataSourceType.OPEN_DATA,
+        feedId: String = PhoneEntryEntity.FEED_USER,
+        priority: Int = PhoneEntryEntity.PRIORITY_CUSTOM_FEED,
+        defaultCategory: CallerCategory? = null
     ): List<PhoneEntryEntity> {
         val lines = csvText.removePrefix("\uFEFF")
             .lineSequence()
@@ -151,7 +167,10 @@ object FeedParser {
         val firstCells = parseCsvLine(lines.first())
         val hasHeader = firstCells.any { cell ->
             val l = cell.lowercase()
-            l in setOf("phone", "number", "phonenumber", "label", "name", "category", "risk", "risklevel", "note", "電話", "號碼", "名稱", "標籤", "詐騙電話")
+            l in setOf(
+                "phone", "number", "phonenumber", "label", "name", "category", "risk", "risklevel", "note",
+                "電話", "號碼", "名稱", "標籤", "詐騙電話", "機構名稱", "醫事機構名稱"
+            )
         }
 
         var phoneIdx = 0
@@ -165,10 +184,10 @@ object FeedParser {
                 val h = rawHeader.trim().lowercase()
                 when {
                     h in setOf("phone", "number", "phonenumber", "phone_number", "tel", "電話", "電話號碼", "號碼", "詐騙電話") -> phoneIdx = idx
-                    h in setOf("label", "name", "title", "tag", "名稱", "標籤", "商家名稱", "說明") -> labelIdx = idx
+                    h in setOf("label", "name", "title", "tag", "名稱", "標籤", "商家名稱", "機構名稱", "醫事機構名稱", "說明") -> labelIdx = idx
                     h in setOf("category", "type", "分類", "類型") -> categoryIdx = idx
                     h in setOf("risk", "risklevel", "level", "風險", "風險等級") -> riskIdx = idx
-                    h in setOf("note", "remark", "detail", "備註", "內容") -> noteIdx = idx
+                    h in setOf("note", "remark", "detail", "備註", "內容", "地址") -> noteIdx = idx
                 }
             }
             lines.drop(1)
@@ -185,12 +204,12 @@ object FeedParser {
             val normalized = PhoneNumberAnalyzer.normalize(rawPhone)
             if (normalized.length < 3) continue
 
-            val label = cells.getOrNull(labelIdx)?.trim().orEmpty().ifEmpty { "匯入通報號碼" }
+            val label = cells.getOrNull(labelIdx)?.trim().orEmpty().ifEmpty { "匯入號碼" }
             val categoryCell = cells.getOrNull(categoryIdx)?.trim()
-            val category = if (!categoryCell.isNullOrEmpty()) {
-                CallerCategory.fromString(categoryCell)
-            } else {
-                inferCategoryFromLabel(label)
+            val category = when {
+                !categoryCell.isNullOrEmpty() -> CallerCategory.fromString(categoryCell)
+                defaultCategory != null -> defaultCategory
+                else -> inferCategoryFromLabel(label)
             }
             val riskCell = cells.getOrNull(riskIdx)?.trim()
             val risk = if (!riskCell.isNullOrEmpty()) {
@@ -202,11 +221,13 @@ object FeedParser {
 
             results[normalized] = PhoneEntryEntity(
                 normalizedNumber = normalized,
+                feedId = feedId,
                 rawNumber = rawPhone,
                 label = label,
                 category = category.name,
                 riskLevel = risk.name,
                 source = defaultSource.name,
+                priority = priority,
                 note = note,
                 reportCount = 1,
                 updatedAt = now
@@ -225,6 +246,7 @@ object FeedParser {
             obj.put("category", e.category)
             obj.put("riskLevel", e.riskLevel)
             obj.put("source", e.source)
+            obj.put("feedId", e.feedId)
             obj.put("note", e.note)
             obj.put("reportCount", e.reportCount)
             array.put(obj)
@@ -297,9 +319,10 @@ object FeedParser {
         return when {
             label.contains("詐騙") || label.contains("釣魚") || label.contains("假冒") -> CallerCategory.SCAM
             label.contains("推銷") || label.contains("貸款") || label.contains("廣告") || label.contains("電銷") -> CallerCategory.TELEMARKETING
-            label.contains("銀行") || label.contains("金融") -> CallerCategory.BANK
+            label.contains("銀行") || label.contains("金融") || label.contains("證券") || label.contains("保險") -> CallerCategory.BANK
+            label.contains("醫院") || label.contains("診所") || label.contains("藥局") -> CallerCategory.MEDICAL
             label.contains("物流") || label.contains("宅急便") || label.contains("外送") -> CallerCategory.DELIVERY
-            label.contains("警") || label.contains("政府") || label.contains("專線") -> CallerCategory.GOVERNMENT
+            label.contains("警") || label.contains("郵局") || label.contains("政府") || label.contains("消防") || label.contains("專線") -> CallerCategory.GOVERNMENT
             else -> CallerCategory.SCAM
         }
     }
