@@ -1,13 +1,13 @@
 {
-  "updatedAtUtc": "2026-12-29T09:53:13Z",
+  "updatedAtUtc": "2026-12-30T09:43:40Z",
   "datasets": {
     "telemarketing-cs.json": 154,
     "banks.json": 4387,
     "gov-public.json": 1589,
     "schools.json": 3949,
-    "merchants.json": 19617,
-    "medical.json": 33745,
+    "merchants.json": 19619,
+    "medical.json": 33749,
     "community-spam.json": 13
   },
-  "totalEntries": 63454
+  "totalEntries": 63460
 }
